@@ -41,6 +41,7 @@ def set_session(response: Response, user: User, session: Session, settings: Sett
     session.commit()
     set_access_cookie(response, issue_access_token(str(user.id), user.token_version, settings), settings)
     response.set_cookie("ah_refresh", refresh, httponly=True, secure=settings.environment == "production", samesite="lax", max_age=1_209_600, path="/api/v1/auth")
+    response.set_cookie("ah_session_hint", "1", httponly=True, secure=settings.environment == "production", samesite="lax", max_age=1_209_600, path="/")
 
 
 def issue_otp(email: str, purpose: str, session: Session, settings: Settings) -> None:
@@ -112,6 +113,7 @@ def logout(response: Response, ah_refresh: str | None = Cookie(default=None), se
         if stored is not None: stored.revoked_at = datetime.now(timezone.utc); session.commit()
     response.delete_cookie("ah_access", path="/")
     response.delete_cookie("ah_refresh", path="/api/v1/auth")
+    response.delete_cookie("ah_session_hint", path="/")
     response.status_code = status.HTTP_204_NO_CONTENT
     return response
 
@@ -149,6 +151,7 @@ def logout_all(response: Response, user: User = Depends(current_user), session: 
     session.commit()
     response.delete_cookie("ah_access", path="/")
     response.delete_cookie("ah_refresh", path="/api/v1/auth")
+    response.delete_cookie("ah_session_hint", path="/")
     response.status_code = status.HTTP_204_NO_CONTENT
     return response
 
@@ -182,6 +185,7 @@ def update_two_factor(payload: TwoFactorInput, response: Response, user: User = 
     session.commit()
     response.delete_cookie("ah_access", path="/")
     response.delete_cookie("ah_refresh", path="/api/v1/auth")
+    response.delete_cookie("ah_session_hint", path="/")
     response.status_code = status.HTTP_204_NO_CONTENT
     return response
 
@@ -201,6 +205,7 @@ def change_password(payload: ChangePasswordInput, response: Response, user: User
     session.commit()
     response.delete_cookie("ah_access", path="/")
     response.delete_cookie("ah_refresh", path="/api/v1/auth")
+    response.delete_cookie("ah_session_hint", path="/")
     response.status_code = status.HTTP_204_NO_CONTENT
     return response
 

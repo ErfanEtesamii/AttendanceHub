@@ -52,6 +52,7 @@ def test_register_verify_session_and_logout_all(monkeypatch: pytest.MonkeyPatch,
             )
             assert verified.status_code == 200, verified.text
             assert client.get("/api/v1/auth/me").status_code == 200
+            assert client.cookies.get("ah_session_hint") == "1"
             availability = client.get(f"/api/v1/companies/slug-available?slug={slug}")
             assert availability.status_code == 200
             assert availability.json() == {"available": True}
@@ -178,6 +179,7 @@ def test_register_verify_session_and_logout_all(monkeypatch: pytest.MonkeyPatch,
             )
             assert enabled.status_code == 204, enabled.text
             assert client.get("/api/v1/auth/me").status_code == 401
+            assert client.cookies.get("ah_session_hint") is None
             login = client.post("/api/v1/auth/login", json={"identifier": username, "password": "ValidPass1!"})
             assert login.status_code == 200, login.text
             assert login.json()["status"] == "two_factor_required"

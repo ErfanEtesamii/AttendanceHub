@@ -4,13 +4,14 @@ const protectedPrefixes = ["/dashboard", "/c/", "/platform"];
 
 export function proxy(request: NextRequest) {
   const isProtected = protectedPrefixes.some((prefix) => request.nextUrl.pathname.startsWith(prefix));
-  const hasSession = Boolean(request.cookies.get("ah_access")?.value);
-  if (isProtected && !hasSession) {
-    const url = new URL("/login", request.url);
-    url.searchParams.set("callbackUrl", request.nextUrl.pathname);
+  const hasAccess = Boolean(request.cookies.get("ah_access")?.value);
+  if (isProtected && !hasAccess) {
+    const recovery = Boolean(request.cookies.get("ah_session_hint")?.value);
+    const url = new URL(recovery ? "/refresh-session" : "/login", request.url);
+    url.searchParams.set("callbackUrl", request.nextUrl.pathname + request.nextUrl.search);
     return NextResponse.redirect(url);
   }
-  if (["/login", "/register"].includes(request.nextUrl.pathname) && hasSession) return NextResponse.redirect(new URL("/dashboard", request.url));
+  if (["/login", "/register"].includes(request.nextUrl.pathname) && hasAccess) return NextResponse.redirect(new URL("/dashboard", request.url));
   return NextResponse.next();
 }
 
