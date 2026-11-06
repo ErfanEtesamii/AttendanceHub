@@ -10,7 +10,7 @@ from app.config import Settings, get_settings
 from app.client_ip import resolve_client_ip
 from app.database import get_session
 from app.deps import current_user
-from app.models import OtpChallenge, RefreshToken, User
+from app.models import Company, Invitation, Membership, OtpChallenge, RefreshToken, User
 from app.schemas import ChangePasswordInput, LoginInput, OtpRequestInput, OtpVerifyInput, PreferencesInput, ProfileUpdateInput, RegisterInput, TwoFactorInput
 from app.security import decode_access_token, decode_login_challenge, hash_password, is_strong_password, issue_access_token, issue_login_challenge, new_otp, new_refresh_token, token_digest, verify_password
 from app.rate_limit import allow_request
@@ -251,6 +251,16 @@ def verify_otp(payload: OtpVerifyInput, response: Response, ah_login_challenge: 
         user = session.scalar(select(User).where(User.email == challenge.email))
         if user is None: raise HTTPException(status_code=400, detail="Invalid verification request")
         user.email_verified = True
+        if settings.farazhonar_owner_email and user.email == settings.farazhonar_owner_email.strip().lower():
+            invitation = session.scalar(select(Invitation).join(Company).where(
+                Invitation.email == user.email, Invitation.role == "owner", Invitation.accepted_at.is_(None),
+                Invitation.expires_at > now, Company.slug == "farazhonar", Company.is_system_seeded.is_(True),
+            ).with_for_update())
+            if invitation is not None:
+                membership = session.scalar(select(Membership).where(Membership.company_id == invitation.company_id, Membership.user_id == user.id))
+                if membership is None:
+                    session.add(Membership(company_id=invitation.company_id, user_id=user.id, role="owner"))
+                invitation.accepted_at = now
         session.commit()
         set_session(response, user, session, settings)
         return {"status": "verified"}

@@ -8,6 +8,16 @@ AttendHub is the onboarding and tenant boundary, not the attendance-command engi
 4. Keep the `MockEngineClient` as the development default until the external engine has an authenticated, audited contract.
 
 Telegram bot tokens are never passed through browser APIs. Dedicated tokens are encrypted at rest; shared bots are configured with `SHARED_BOT_USERNAME`.
+
+## Migration of the existing attendance engine
+
+- Add `company_id` to every attendance, leave, mission, remote-work, and user-assignment table; backfill and validate tenant ownership before making the column required. Every engine query and unique key must include the tenant boundary.
+- Move the global `ALLOWED_NETWORK_CIDR` into each company's attendance policy and IP range rows. Move the bot token from the engine's `.env` into the company's encrypted bot configuration (or the shared bot secret environment), and route Telegram updates by bot/company identity.
+- Extend the old `networkRestriction` check to support `location` alongside IP: use the company geofence, radius, location accuracy, and fix freshness. A GPS reading is evidence provided by a client, not a tamper-proof proof of presence.
+- Migrate SQLite data to PostgreSQL in a staged export/import with stable identifiers, timezone normalization, and tenant-scoped row-count reconciliation. Keep the engine behind `AttendanceEngineClient` while old and new systems are compared.
+- The existing mission, remote-work, anti-fraud, and leave business rules may remain in the engine after tenant context is added. Their schema access, global configuration reads, and bot/network assumptions need adaptation; they are not copied into the onboarding service.
+- Keep `MockEngineClient` until a real adapter has authentication, idempotent `provision_company`/`sync_policy`/`sync_members`, audit logs, failure handling, and per-company health.
+
 # Telegram connection
 
 For a shared bot, set `SHARED_BOT_USERNAME`, `SHARED_BOT_TOKEN`, and a random

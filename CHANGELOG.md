@@ -25,6 +25,7 @@ All notable changes to this project are documented in this file.
 - Telegram Mini App signature verification, hashed single-use account links, signed webhook processing, company discovery, and production dedicated-bot webhook registration.
 - Client-side QR for Telegram linking, editable work calendars and holidays, and a company setup checklist backed by stored activity.
 - Company settings with ownership transfer and confirmed suspension/deletion; system-seeded companies remain protected from ordinary owners.
+- Idempotent Faraz Honar seeding with calendar, pending verified-email owner invitation, and safe legacy slug migration.
 
 ### Known gaps
 - The onboarding map and logo upload, comprehensive tenant and browser E2E tests, and production deployment validation are still pending.
