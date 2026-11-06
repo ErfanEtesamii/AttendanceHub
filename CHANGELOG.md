@@ -23,9 +23,11 @@ All notable changes to this project are documented in this file.
 - Automatic session renewal through a short-lived access cookie and a non-authorizing session hint; server-side guards for dashboard, company admin, and platform pages; platform search and settings UI.
 - Role-ceiling checks for invitations and role changes, tenant-scoped manager assignment, ownership transfer with password confirmation, and SMTP invitation delivery without token logging.
 - Telegram Mini App signature verification, hashed single-use account links, signed webhook processing, company discovery, and production dedicated-bot webhook registration.
+- Client-side QR for Telegram linking, editable work calendars and holidays, and a company setup checklist backed by stored activity.
+- Company settings with ownership transfer and confirmed suspension/deletion; system-seeded companies remain protected from ordinary owners.
 
 ### Known gaps
-- The onboarding map and logo upload, Telegram link QR display, comprehensive tenant and browser E2E tests, and production deployment validation are still pending.
+- The onboarding map and logo upload, comprehensive tenant and browser E2E tests, and production deployment validation are still pending.
 - Database row-level security is not enabled. A trusted ingress must sanitize forwarded IP headers before `TRUSTED_PROXIES` is enabled.
 
 ## [0.1.0] - 2026-10-24

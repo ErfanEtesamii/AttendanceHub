@@ -13,16 +13,17 @@ from sqlalchemy.orm import Session
 
 from app.config import Settings, get_settings
 from app.deps import current_user, get_company_context
+from app.engine import MockEngineClient
 from app.database import get_session
 from app.attendance import haversine_meters, ip_matches_cidr, location_is_allowed
 from app.client_ip import resolve_client_ip
 from app.company_rules import is_reserved_slug
 from app.bots import decrypt_bot_token, encrypt_bot_token, has_decryptable_token, telegram_get_me, telegram_set_webhook
-from app.models import AttendancePolicy, AuditLog, BotConfiguration, Company, CompanyWorkCalendar, DraftCompany, Invitation, Membership, PolicyGeofence, PolicyIpRange, TelegramJoinToken, User
+from app.models import AttendancePolicy, AuditLog, BotConfiguration, Company, CompanyHoliday, CompanyWorkCalendar, DraftCompany, Invitation, Membership, PolicyGeofence, PolicyIpRange, TelegramJoinToken, User
 from app.platform_settings import setting_value
 from app.rate_limit import allow_request
 from app.mail import get_invitation_sender
-from app.schemas import AttendancePolicyTestInput, AttendancePolicyUpdateInput, BotConfigurationInput, BotRotateInput, CompanyCreateInput, CompanyUpdateInput, DraftCompanyInput, InvitationAcceptInput, InvitationCreateInput, MembershipManagerInput, MembershipRoleUpdateInput, MembershipStatusInput, TransferOwnershipInput
+from app.schemas import AttendancePolicyTestInput, AttendancePolicyUpdateInput, BotConfigurationInput, BotRotateInput, CompanyCreateInput, CompanyDangerInput, CompanyUpdateInput, DraftCompanyInput, HolidayInput, InvitationAcceptInput, InvitationCreateInput, MembershipManagerInput, MembershipRoleUpdateInput, MembershipStatusInput, TransferOwnershipInput, WorkCalendarInput
 from app.security import new_refresh_token, token_digest, verify_password
 
 router = APIRouter(prefix="/api/v1/companies", tags=["companies"])
@@ -119,7 +120,9 @@ def company_overview(slug: str, user: User = Depends(current_user), session: Ses
     policy = session.get(AttendancePolicy, company.id)
     bot = session.get(BotConfiguration, company.id)
     member_count = session.scalar(select(func.count()).select_from(Membership).where(Membership.company_id == company.id, Membership.status == "active"))
-    return {"name": company.name, "status": company.status, "member_count": member_count or 0, "attendance_mode": policy.mode if policy else "not_configured", "bot_configured": bot is not None}
+    invited = session.scalar(select(func.count()).select_from(Invitation).where(Invitation.company_id == company.id))
+    policy_tested = session.scalar(select(AuditLog.id).where(AuditLog.company_id == company.id, AuditLog.action == "attendance_policy.tested").limit(1)) is not None
+    return {"name": company.name, "status": company.status, "member_count": member_count or 0, "attendance_mode": policy.mode if policy else "not_configured", "bot_configured": bot is not None and bot.status == "ready", "first_member_invited": bool(invited or (member_count or 0) > 1), "policy_tested": policy_tested, "engine_status": MockEngineClient().health(company.id).status}
 
 
 @router.get("/{slug}/review-status")
@@ -242,6 +245,63 @@ def update_company(slug: str, payload: CompanyUpdateInput, user: User = Depends(
     return {"name": company.name, "name_en": company.name_en}
 
 
+@router.get("/{slug}/work-calendar")
+def get_work_calendar(slug: str, user: User = Depends(current_user), session: Session = Depends(get_session)) -> dict:
+    company = require_company_permission(slug, user, session, "company.read")
+    calendar = session.get(CompanyWorkCalendar, company.id)
+    if calendar is None:
+        raise HTTPException(status_code=404, detail="Work calendar not found")
+    return {"weekend_days": calendar.weekend_days, "half_day_weekdays": calendar.half_day_weekdays, "work_start": calendar.work_start.isoformat(timespec="minutes"), "work_end": calendar.work_end.isoformat(timespec="minutes"), "late_grace_minutes": calendar.late_grace_minutes}
+
+
+@router.put("/{slug}/work-calendar")
+def update_work_calendar(slug: str, payload: WorkCalendarInput, user: User = Depends(current_user), session: Session = Depends(get_session)) -> dict[str, str]:
+    company = require_company_permission(slug, user, session, "company.edit")
+    calendar = session.get(CompanyWorkCalendar, company.id)
+    if calendar is None:
+        raise HTTPException(status_code=404, detail="Work calendar not found")
+    calendar.weekend_days = payload.weekend_days
+    calendar.half_day_weekdays = payload.half_day_weekdays
+    calendar.work_start = payload.work_start
+    calendar.work_end = payload.work_end
+    calendar.late_grace_minutes = payload.late_grace_minutes
+    session.add(AuditLog(company_id=company.id, actor_id=user.id, action="calendar.updated"))
+    session.commit()
+    return {"status": "saved"}
+
+
+@router.get("/{slug}/holidays")
+def list_holidays(slug: str, user: User = Depends(current_user), session: Session = Depends(get_session)) -> list[dict[str, str]]:
+    company = require_company_permission(slug, user, session, "company.read")
+    rows = session.scalars(select(CompanyHoliday).where(CompanyHoliday.company_id == company.id).order_by(CompanyHoliday.date)).all()
+    return [{"id": str(row.id), "date": row.date.isoformat(), "title": row.title} for row in rows]
+
+
+@router.post("/{slug}/holidays", status_code=status.HTTP_201_CREATED)
+def add_holiday(slug: str, payload: HolidayInput, user: User = Depends(current_user), session: Session = Depends(get_session)) -> dict[str, str]:
+    company = require_company_permission(slug, user, session, "company.edit")
+    holiday = CompanyHoliday(company_id=company.id, date=payload.date, title=payload.title.strip())
+    session.add(holiday)
+    session.add(AuditLog(company_id=company.id, actor_id=user.id, action="holiday.created"))
+    try:
+        session.commit()
+    except IntegrityError:
+        session.rollback()
+        raise HTTPException(status_code=409, detail="Holiday already exists")
+    return {"id": str(holiday.id), "date": holiday.date.isoformat(), "title": holiday.title}
+
+
+@router.delete("/{slug}/holidays/{holiday_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_holiday(slug: str, holiday_id: str, user: User = Depends(current_user), session: Session = Depends(get_session)) -> None:
+    company = require_company_permission(slug, user, session, "company.edit")
+    holiday = session.scalar(select(CompanyHoliday).where(CompanyHoliday.id == resource_id(holiday_id), CompanyHoliday.company_id == company.id))
+    if holiday is None:
+        raise HTTPException(status_code=404, detail="Holiday not found")
+    session.delete(holiday)
+    session.add(AuditLog(company_id=company.id, actor_id=user.id, action="holiday.deleted"))
+    session.commit()
+
+
 def validate_attendance_policy(mode: str, allowed_cidr: str | None, latitude: float | str | None, longitude: float | str | None, radius_meters: int | None, confirm_wide_range: bool = False) -> str | None:
     if mode == "ip":
         try:
@@ -297,13 +357,19 @@ def test_attendance_policy(slug: str, payload: AttendancePolicyTestInput, reques
         client_ip = resolve_client_ip(request.client.host if request.client else None, request.headers.get("x-forwarded-for"), settings.trusted_proxy_networks)
         ranges = session.scalars(select(PolicyIpRange).where(PolicyIpRange.company_id == company.id)).all()
         allowed = bool(client_ip and any(ip_matches_cidr(client_ip, item.cidr) for item in ranges))
+        session.add(AuditLog(company_id=company.id, actor_id=user.id, action="attendance_policy.tested"))
+        session.commit()
         return {"mode": policy.mode, "allowed": allowed, "reason": "within_allowed_network" if allowed else "outside_allowed_network"}
     else:
         if payload.latitude is None or payload.longitude is None or payload.accuracy_meters is None or payload.timestamp is None:
+            session.add(AuditLog(company_id=company.id, actor_id=user.id, action="attendance_policy.tested"))
+            session.commit()
             return {"mode": policy.mode, "allowed": False, "reason": "missing_location_fix", "distance_meters": None}
         geofences = session.scalars(select(PolicyGeofence).where(PolicyGeofence.company_id == company.id)).all()
         distances = [haversine_meters(payload.latitude, payload.longitude, fence.latitude, fence.longitude) for fence in geofences]
         allowed = any(location_is_allowed(payload.latitude, payload.longitude, payload.accuracy_meters, fence.latitude, fence.longitude, fence.radius_meters, policy.max_accuracy_meters, payload.timestamp, policy.max_fix_age_seconds) for fence in geofences)
+        session.add(AuditLog(company_id=company.id, actor_id=user.id, action="attendance_policy.tested"))
+        session.commit()
         return {"mode": policy.mode, "allowed": allowed, "reason": "within_geofence" if allowed else "location_rejected", "distance_meters": min(distances) if distances else None}
 
 
@@ -471,6 +537,32 @@ def transfer_ownership(slug: str, payload: TransferOwnershipInput, user: User = 
     session.add(AuditLog(company_id=company.id, actor_id=user.id, action="company.ownership_transferred"))
     session.commit()
     return {"status": "transferred", "new_owner_member_id": str(new_owner.id)}
+
+
+def confirm_company_danger(slug: str, payload: CompanyDangerInput, user: User, session: Session) -> Company:
+    context = get_company_context(slug, user, session, "company.danger")
+    if context.membership.role != "owner" or payload.confirmation_slug != slug or not verify_password(payload.current_password, user.password_hash):
+        raise HTTPException(status_code=403, detail="Company confirmation failed")
+    return session.scalar(select(Company).where(Company.id == context.company.id).with_for_update())
+
+
+@router.post("/{slug}/suspend")
+def suspend_company(slug: str, payload: CompanyDangerInput, user: User = Depends(current_user), session: Session = Depends(get_session)) -> dict[str, str]:
+    company = confirm_company_danger(slug, payload, user, session)
+    company.status = "suspended"
+    session.add(AuditLog(company_id=company.id, actor_id=user.id, action="company.suspended"))
+    session.commit()
+    return {"status": "suspended"}
+
+
+@router.delete("/{slug}")
+def delete_company(slug: str, payload: CompanyDangerInput, user: User = Depends(current_user), session: Session = Depends(get_session)) -> dict[str, str]:
+    company = confirm_company_danger(slug, payload, user, session)
+    if company.is_system_seeded and user.platform_role != "platform_admin":
+        raise HTTPException(status_code=403, detail="System company cannot be deleted")
+    session.delete(company)
+    session.commit()
+    return {"status": "deleted"}
 
 
 @router.get("/{slug}/bot")

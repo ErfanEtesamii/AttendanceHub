@@ -1,4 +1,4 @@
-from datetime import datetime, time
+from datetime import date, datetime, time
 from typing import Literal
 from pydantic import BaseModel, EmailStr, Field, field_validator, model_validator
 
@@ -51,6 +51,34 @@ class CompanyUpdateInput(BaseModel):
     industry: str | None = Field(default=None, max_length=100)
     city: str | None = Field(default=None, max_length=100)
     phone: str | None = Field(default=None, max_length=32)
+
+
+class WorkCalendarInput(BaseModel):
+    weekend_days: list[int] = Field(min_length=1, max_length=7)
+    half_day_weekdays: list[int] = Field(default_factory=list, max_length=7)
+    work_start: time
+    work_end: time
+    late_grace_minutes: int = Field(ge=0, le=180)
+
+    @model_validator(mode="after")
+    def validate_calendar(self) -> "WorkCalendarInput":
+        all_days = self.weekend_days + self.half_day_weekdays
+        if any(day < 0 or day > 6 for day in all_days) or len(set(all_days)) != len(all_days) or self.work_start >= self.work_end:
+            raise ValueError("Invalid work calendar")
+        return self
+
+
+class HolidayInput(BaseModel):
+    date: date
+    title: str = Field(min_length=1, max_length=160)
+
+    @field_validator("title")
+    @classmethod
+    def nonempty_title(cls, value: str) -> str:
+        title = value.strip()
+        if not title:
+            raise ValueError("Holiday title is required")
+        return title
 
 
 class OtpRequestInput(BaseModel):
@@ -153,6 +181,11 @@ class MembershipManagerInput(BaseModel):
 
 class TransferOwnershipInput(BaseModel):
     target_member_id: str
+    confirmation_slug: str
+    current_password: str = Field(min_length=1, max_length=128)
+
+
+class CompanyDangerInput(BaseModel):
     confirmation_slug: str
     current_password: str = Field(min_length=1, max_length=128)
 
