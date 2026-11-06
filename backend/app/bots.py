@@ -7,6 +7,7 @@ encrypted at rest with a key derived from the deployment encryption secret.
 import base64
 import hashlib
 import re
+import httpx
 
 from cryptography.fernet import Fernet, InvalidToken
 
@@ -30,10 +31,35 @@ def encrypt_bot_token(token: str, settings: Settings) -> str:
 
 
 def has_decryptable_token(ciphertext: str | None, settings: Settings) -> bool:
-    if not ciphertext:
-        return False
+    return decrypt_bot_token(ciphertext, settings) is not None
+
+
+def decrypt_bot_token(ciphertext: str | None, settings: Settings) -> str | None:
+    if ciphertext is None:
+        return None
     try:
-        _fernet(settings).decrypt(ciphertext.encode())
+        return _fernet(settings).decrypt(ciphertext.encode()).decode()
     except (InvalidToken, ValueError):
-        return False
-    return True
+        return None
+
+
+def telegram_get_me(token: str) -> str | None:
+    """Return Telegram's bot username after a fixed-host, bounded request."""
+    if not validate_dedicated_token(token):
+        return None
+    try:
+        response = httpx.get(
+            f"https://api.telegram.org/bot{token}/getMe",
+            timeout=5.0,
+            follow_redirects=False,
+        )
+        if response.status_code != 200:
+            return None
+        data = response.json()
+        result = data.get("result") if isinstance(data, dict) else None
+        username = result.get("username") if isinstance(result, dict) and result.get("is_bot") is True else None
+        if isinstance(username, str) and re.fullmatch(r"[A-Za-z0-9_]{5,32}", username):
+            return username
+    except (httpx.HTTPError, ValueError, TypeError, KeyError):
+        return None
+    return None

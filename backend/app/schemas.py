@@ -1,6 +1,6 @@
-from datetime import datetime
+from datetime import datetime, time
 from typing import Literal
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import BaseModel, EmailStr, Field, field_validator, model_validator
 
 
 class RegisterInput(BaseModel):
@@ -39,6 +39,12 @@ class CompanyStatusInput(BaseModel):
     status: Literal["active", "pending_review", "suspended"]
 
 
+class PlatformSettingsInput(BaseModel):
+    require_company_review: bool
+    max_companies_per_user: int = Field(ge=1, le=100)
+    shared_bot_username: str | None = Field(default=None, max_length=128)
+
+
 class CompanyUpdateInput(BaseModel):
     name: str = Field(min_length=2, max_length=160)
     name_en: str | None = Field(default=None, max_length=160)
@@ -59,13 +65,53 @@ class OtpVerifyInput(OtpRequestInput):
 
 class CompanyCreateInput(BaseModel):
     name: str = Field(min_length=2, max_length=160)
-    slug: str = Field(pattern="^[a-z0-9-]{3,80}$")
+    slug: str = Field(pattern=r"^[a-z0-9](?:[a-z0-9-]{1,62}[a-z0-9])?$")
+    name_en: str | None = Field(default=None, max_length=160)
+    industry: str | None = Field(default=None, max_length=100)
+    employee_count_range: str | None = Field(default=None, max_length=32)
+    city: str | None = Field(default=None, max_length=100)
+    phone: str | None = Field(default=None, max_length=32)
+    registration_id: str | None = Field(default=None, max_length=64)
+    timezone: str = Field(default="Asia/Tehran", max_length=64)
+    weekend_days: list[int] = Field(default_factory=lambda: [4])
+    half_day_weekdays: list[int] = Field(default_factory=lambda: [3])
+    work_start: time = time(9, 0)
+    work_end: time = time(17, 0)
+    late_grace_minutes: int = Field(default=15, ge=0, le=180)
+    bot_mode: Literal["shared", "dedicated"] = "shared"
+    dedicated_token: str | None = Field(default=None, min_length=20, max_length=256)
     mode: str = Field(pattern="^(ip|location)$")
     allowed_cidr: str | None = Field(default=None, max_length=64)
     confirm_wide_range: bool = False
     latitude: float | None = Field(default=None, ge=-90, le=90)
     longitude: float | None = Field(default=None, ge=-180, le=180)
     radius_meters: int | None = Field(default=None, ge=20, le=5000)
+
+    @field_validator("slug")
+    @classmethod
+    def validate_slug(cls, value: str) -> str:
+        if "--" in value:
+            raise ValueError("Consecutive hyphens are not allowed")
+        return value
+
+    @field_validator("weekend_days", "half_day_weekdays")
+    @classmethod
+    def validate_weekdays(cls, value: list[int]) -> list[int]:
+        if len(value) > 7 or len(set(value)) != len(value) or any(day < 0 or day > 6 for day in value):
+            raise ValueError("Invalid weekdays")
+        return value
+
+    @model_validator(mode="after")
+    def validate_calendar(self) -> "CompanyCreateInput":
+        if self.work_end <= self.work_start or set(self.weekend_days) & set(self.half_day_weekdays):
+            raise ValueError("Invalid work calendar")
+        if self.bot_mode == "dedicated" and self.dedicated_token is None:
+            raise ValueError("Dedicated bot token is required")
+        return self
+
+
+class DraftCompanyInput(BaseModel):
+    payload: dict[str, object]
 
 
 class AttendancePolicyTestInput(BaseModel):
@@ -101,3 +147,7 @@ class BotConfigurationInput(BaseModel):
     mode: str = Field(pattern="^(shared|dedicated)$")
     username: str | None = Field(default=None, max_length=128)
     dedicated_token: str | None = Field(default=None, min_length=20, max_length=256)
+
+
+class BotRotateInput(BaseModel):
+    dedicated_token: str = Field(min_length=20, max_length=256)

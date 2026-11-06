@@ -1,7 +1,7 @@
 import uuid
-from datetime import datetime, timezone
+from datetime import date, datetime, time, timezone
 
-from sqlalchemy import DateTime, ForeignKey, Integer, String, UniqueConstraint
+from sqlalchemy import Date, DateTime, ForeignKey, Integer, JSON, String, Time, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.database import Base
@@ -78,6 +78,38 @@ class Company(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class CompanyWorkCalendar(Base):
+    __tablename__ = "company_work_calendars"
+    company_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("companies.id", ondelete="CASCADE"), primary_key=True)
+    weekend_days: Mapped[list[int]] = mapped_column(JSON, default=lambda: [4])
+    half_day_weekdays: Mapped[list[int]] = mapped_column(JSON, default=lambda: [3])
+    work_start: Mapped[time] = mapped_column(Time())
+    work_end: Mapped[time] = mapped_column(Time())
+    late_grace_minutes: Mapped[int] = mapped_column(Integer, default=15)
+
+
+class CompanyHoliday(Base):
+    __tablename__ = "company_holidays"
+    __table_args__ = (UniqueConstraint("company_id", "date", name="uq_company_holiday_date"),)
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    company_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("companies.id", ondelete="CASCADE"), index=True)
+    date: Mapped[date] = mapped_column(Date())
+    title: Mapped[str] = mapped_column(String(160))
+
+
+class DraftCompany(Base):
+    __tablename__ = "draft_companies"
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    payload: Mapped[dict] = mapped_column(JSON, default=dict)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class PlatformSetting(Base):
+    __tablename__ = "platform_settings"
+    key: Mapped[str] = mapped_column(String(100), primary_key=True)
+    value: Mapped[str] = mapped_column(String(512))
+
+
 class Membership(Base):
     __tablename__ = "memberships"
     __table_args__ = (UniqueConstraint("company_id", "user_id", name="uq_membership_company_user"),)
@@ -149,4 +181,9 @@ class BotConfiguration(Base):
     mode: Mapped[str] = mapped_column(String(16), default="shared")
     username: Mapped[str | None] = mapped_column(String(128), nullable=True)
     token_ciphertext: Mapped[str | None] = mapped_column(String(1024), nullable=True)
+    token_last4: Mapped[str | None] = mapped_column(String(4), nullable=True)
+    key_id: Mapped[int] = mapped_column(Integer, default=1)
+    status: Mapped[str] = mapped_column(String(20), default="not_configured")
+    last_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    rotated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)

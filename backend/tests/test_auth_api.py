@@ -6,7 +6,7 @@ from uuid import uuid4
 import pytest
 
 
-def test_register_verify_session_and_logout_all(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_register_verify_session_and_logout_all(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
     if not os.getenv("TEST_DATABASE_URL"):
         pytest.skip("TEST_DATABASE_URL must point to a migrated PostgreSQL database")
 
@@ -16,9 +16,10 @@ def test_register_verify_session_and_logout_all(monkeypatch: pytest.MonkeyPatch)
     from app.database import SessionLocal
     from app.config import get_settings
     from app.main import app
-    from app.models import Company, OtpChallenge, User
+    from app.models import BotConfiguration, Company, OtpChallenge, PlatformSetting, User
     from app.security import hash_password, issue_access_token
     import app.routers.auth as auth_router
+    import app.routers.companies as companies_router
 
     captured: list[str] = []
 
@@ -29,6 +30,8 @@ def test_register_verify_session_and_logout_all(monkeypatch: pytest.MonkeyPatch)
     monkeypatch.setattr(auth_router, "get_otp_sender", lambda settings: Sender())
     suffix = uuid4().hex[:16]
     monkeypatch.setattr(auth_router, "resolve_client_ip", lambda *args: f"2001:db8:{suffix[:4]}::{suffix[4:8]}")
+    monkeypatch.setattr(companies_router, "resolve_client_ip", lambda *args: f"2001:db8:{suffix[:4]}::{suffix[4:8]}")
+    monkeypatch.setattr(companies_router, "telegram_get_me", lambda token: "test_bot" if token.startswith("123456789:") else None)
     email = f"test-{suffix}@example.com"
     username = f"test_{suffix}"
     slug = f"test-{suffix}"
@@ -49,6 +52,23 @@ def test_register_verify_session_and_logout_all(monkeypatch: pytest.MonkeyPatch)
             )
             assert verified.status_code == 200, verified.text
             assert client.get("/api/v1/auth/me").status_code == 200
+            availability = client.get(f"/api/v1/companies/slug-available?slug={slug}")
+            assert availability.status_code == 200
+            assert availability.json() == {"available": True}
+            assert client.get("/api/v1/companies/slug-available?slug=farazhonar").json() == {"available": False}
+            saved_draft = client.put(
+                "/api/v1/companies/draft",
+                headers={"origin": "http://localhost:3000"},
+                json={"payload": {"name": "Zero Point", "slug": slug}},
+            )
+            assert saved_draft.status_code == 200
+            assert client.get("/api/v1/companies/draft").json()["payload"]["slug"] == slug
+            refused_draft = client.put(
+                "/api/v1/companies/draft",
+                headers={"origin": "http://localhost:3000"},
+                json={"payload": {"bot_token": "secret-value"}},
+            )
+            assert refused_draft.status_code == 422
 
             company = client.post(
                 "/api/v1/companies",
@@ -56,15 +76,73 @@ def test_register_verify_session_and_logout_all(monkeypatch: pytest.MonkeyPatch)
                 json={"name": "Zero Point", "slug": slug, "mode": "location", "latitude": 0, "longitude": 0, "radius_meters": 20},
             )
             assert company.status_code == 201, company.text
+            assert client.get("/api/v1/companies/draft").json()["payload"] == {}
             policy = client.get(f"/api/v1/companies/{slug}/attendance-policy")
             assert policy.status_code == 200, policy.text
             assert float(policy.json()["latitude"]) == 0
+            dedicated_token = "123456789:" + "A" * 24
+            configured_bot = client.put(
+                f"/api/v1/companies/{slug}/bot",
+                headers={"origin": "http://localhost:3000"},
+                json={"mode": "dedicated", "dedicated_token": dedicated_token},
+            )
+            assert configured_bot.status_code == 200, configured_bot.text
+            bot_details = client.get(f"/api/v1/companies/{slug}/bot")
+            assert bot_details.json()["username"] == "test_bot"
+            assert bot_details.json()["token_last4"] == "****AAAA"
+            assert dedicated_token not in bot_details.text + configured_bot.text + caplog.text
+            with SessionLocal() as session:
+                configuration = session.scalar(select(BotConfiguration).join(Company).where(Company.slug == slug))
+                assert dedicated_token not in configuration.token_ciphertext
+            assert client.get(f"/api/v1/companies/{slug}/bot/health").json()["status"] == "ready"
+            rotated_bot = client.post(
+                f"/api/v1/companies/{slug}/bot/rotate",
+                headers={"origin": "http://localhost:3000"},
+                json={"dedicated_token": "123456789:" + "B" * 24},
+            )
+            assert rotated_bot.status_code == 200, rotated_bot.text
+            removed_bot = client.delete(f"/api/v1/companies/{slug}/bot", headers={"origin": "http://localhost:3000"})
+            assert removed_bot.status_code == 204, removed_bot.text
             duplicate = client.post(
                 "/api/v1/companies",
                 headers={"origin": "http://localhost:3000"},
                 json={"name": "Duplicate", "slug": slug, "mode": "ip", "allowed_cidr": "192.0.2.0/24"},
             )
             assert duplicate.status_code == 409, duplicate.text
+            with SessionLocal() as session:
+                registered_user = session.scalar(select(User).where(User.email == email))
+                registered_user.platform_role = "platform_admin"
+                session.commit()
+            platform_settings = client.get("/api/v1/platform/settings")
+            assert platform_settings.status_code == 200, platform_settings.text
+            configured = client.patch(
+                "/api/v1/platform/settings",
+                headers={"origin": "http://localhost:3000"},
+                json={"require_company_review": True, "max_companies_per_user": 3, "shared_bot_username": "sample_bot"},
+            )
+            assert configured.status_code == 200, configured.text
+            pending_slug = f"pending-{suffix}"
+            pending = client.post(
+                "/api/v1/companies",
+                headers={"origin": "http://localhost:3000"},
+                json={"name": "Pending Company", "slug": pending_slug, "mode": "ip", "allowed_cidr": "192.0.2.0/24"},
+            )
+            assert pending.status_code == 201, pending.text
+            assert pending.json()["status"] == "pending_review"
+            assert client.get(f"/api/v1/companies/{pending_slug}/review-status").json()["status"] == "pending_review"
+            assert client.get(f"/api/v1/companies/{pending_slug}").status_code == 404
+            approved = client.patch(
+                f"/api/v1/platform/companies/{pending_slug}/status",
+                headers={"origin": "http://localhost:3000"},
+                json={"status": "active"},
+            )
+            assert approved.status_code == 200, approved.text
+            assert client.get(f"/api/v1/companies/{pending_slug}").status_code == 200
+            client.patch(
+                "/api/v1/platform/settings",
+                headers={"origin": "http://localhost:3000"},
+                json={"require_company_review": False, "max_companies_per_user": 3},
+            )
             unrestricted = client.post(
                 "/api/v1/companies",
                 headers={"origin": "http://localhost:3000"},
@@ -122,6 +200,13 @@ def test_register_verify_session_and_logout_all(monkeypatch: pytest.MonkeyPatch)
             company = session.scalar(select(Company).where(Company.slug == slug))
             if company is not None:
                 session.delete(company)
+            pending_company = session.scalar(select(Company).where(Company.slug == f"pending-{suffix}"))
+            if pending_company is not None:
+                session.delete(pending_company)
+            for key in ("require_company_review", "max_companies_per_user", "shared_bot_username"):
+                setting = session.get(PlatformSetting, key)
+                if setting is not None:
+                    setting.value = "3" if key == "max_companies_per_user" else "false" if key == "require_company_review" else ""
             session.execute(delete(OtpChallenge).where(OtpChallenge.email == email))
             if user is not None:
                 session.delete(user)
