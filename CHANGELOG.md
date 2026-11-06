@@ -22,9 +22,10 @@ All notable changes to this project are documented in this file.
 - Company onboarding drafts, slug availability, persisted work calendars, platform review controls, a five-step registration flow, and dedicated bot identity checks through Telegram `getMe`.
 - Automatic session renewal through a short-lived access cookie and a non-authorizing session hint; server-side guards for dashboard, company admin, and platform pages; platform search and settings UI.
 - Role-ceiling checks for invitations and role changes, tenant-scoped manager assignment, ownership transfer with password confirmation, and SMTP invitation delivery without token logging.
+- Telegram Mini App signature verification, hashed single-use account links, signed webhook processing, company discovery, and production dedicated-bot webhook registration.
 
 ### Known gaps
-- The onboarding map and logo upload, Telegram webhook and account linking, comprehensive tenant and browser E2E tests, and production deployment validation are still pending.
+- The onboarding map and logo upload, Telegram link QR display, comprehensive tenant and browser E2E tests, and production deployment validation are still pending.
 - Database row-level security is not enabled. A trusted ingress must sanitize forwarded IP headers before `TRUSTED_PROXIES` is enabled.
 
 ## [0.1.0] - 2026-10-24

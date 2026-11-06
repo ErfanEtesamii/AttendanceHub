@@ -2,6 +2,7 @@ from datetime import datetime, timedelta, timezone
 from ipaddress import ip_network
 import json
 import re
+import secrets
 from smtplib import SMTPException
 from uuid import UUID
 
@@ -16,8 +17,8 @@ from app.database import get_session
 from app.attendance import haversine_meters, ip_matches_cidr, location_is_allowed
 from app.client_ip import resolve_client_ip
 from app.company_rules import is_reserved_slug
-from app.bots import decrypt_bot_token, encrypt_bot_token, has_decryptable_token, telegram_get_me
-from app.models import AttendancePolicy, AuditLog, BotConfiguration, Company, CompanyWorkCalendar, DraftCompany, Invitation, Membership, PolicyGeofence, PolicyIpRange, User
+from app.bots import decrypt_bot_token, encrypt_bot_token, has_decryptable_token, telegram_get_me, telegram_set_webhook
+from app.models import AttendancePolicy, AuditLog, BotConfiguration, Company, CompanyWorkCalendar, DraftCompany, Invitation, Membership, PolicyGeofence, PolicyIpRange, TelegramJoinToken, User
 from app.platform_settings import setting_value
 from app.rate_limit import allow_request
 from app.mail import get_invitation_sender
@@ -48,6 +49,17 @@ def draft_contains_secret(value: object) -> bool:
 
 def require_company_permission(slug: str, user: User, session: Session, permission: str) -> Company:
     return get_company_context(slug, user, session, permission).company
+
+
+def register_dedicated_webhook(token: str, company_id: UUID, settings: Settings) -> str:
+    secret = secrets.token_urlsafe(32)
+    if settings.environment == "production" and not settings.backend_public_url:
+        raise HTTPException(status_code=503, detail="Public backend URL is required for Telegram webhook")
+    if settings.backend_public_url:
+        url = f"{settings.backend_public_url.rstrip('/')}/api/v1/telegram/webhook/{company_id}"
+        if not telegram_set_webhook(token, url, secret):
+            raise HTTPException(status_code=503, detail="Telegram webhook registration failed")
+    return token_digest(secret)
 
 @router.get("")
 def list_companies(user: User = Depends(current_user), session: Session = Depends(get_session)) -> list[dict[str, str]]:
@@ -195,8 +207,9 @@ def create_company(payload: CompanyCreateInput, user: User = Depends(current_use
                 username=bot_username if payload.bot_mode == "dedicated" else shared_username,
                 token_ciphertext=encrypt_bot_token(payload.dedicated_token, settings) if payload.bot_mode == "dedicated" and payload.dedicated_token else None,
                 token_last4=payload.dedicated_token[-4:] if payload.bot_mode == "dedicated" and payload.dedicated_token else None,
-                status="ready" if payload.bot_mode == "dedicated" or shared_username else "not_configured",
+                status="ready" if payload.bot_mode == "dedicated" or (shared_username and settings.shared_bot_token and settings.shared_webhook_secret) else "not_configured",
                 last_checked_at=datetime.now(timezone.utc) if payload.bot_mode == "dedicated" else None,
+                webhook_secret_hash=register_dedicated_webhook(payload.dedicated_token, company.id, settings) if payload.bot_mode == "dedicated" and payload.dedicated_token else None,
             )
         )
         session.add(AuditLog(company_id=company.id, actor_id=user.id, action="company.created"))
@@ -481,7 +494,7 @@ def bot_health(slug: str, user: User = Depends(current_user), session: Session =
     configuration = session.get(BotConfiguration, company.id)
     if configuration is None or configuration.mode == "shared":
         shared_username = setting_value(session, "shared_bot_username", settings.shared_bot_username or "")
-        return {"status": "ready" if shared_username else "not_configured", "mode": "shared"}
+        return {"status": "ready" if shared_username and settings.shared_bot_token and settings.shared_webhook_secret else "not_configured", "mode": "shared"}
     token = decrypt_bot_token(configuration.token_ciphertext, settings)
     if token is None:
         configuration.status = "broken"
@@ -502,6 +515,7 @@ def configure_bot(slug: str, payload: BotConfigurationInput, user: User = Depend
     configuration = session.get(BotConfiguration, company.id) or BotConfiguration(company_id=company.id)
     configuration.mode = payload.mode
     if payload.mode == "dedicated" and payload.dedicated_token:
+        configuration.webhook_secret_hash = register_dedicated_webhook(payload.dedicated_token, company.id, settings)
         configuration.username = bot_username
         configuration.token_ciphertext = encrypt_bot_token(payload.dedicated_token, settings)
         configuration.token_last4 = payload.dedicated_token[-4:]
@@ -512,7 +526,8 @@ def configure_bot(slug: str, payload: BotConfigurationInput, user: User = Depend
         configuration.username = setting_value(session, "shared_bot_username", settings.shared_bot_username or "") or None
         configuration.token_ciphertext = None
         configuration.token_last4 = None
-        configuration.status = "ready" if configuration.username else "not_configured"
+        configuration.webhook_secret_hash = None
+        configuration.status = "ready" if configuration.username and settings.shared_bot_token and settings.shared_webhook_secret else "not_configured"
     session.add(configuration)
     session.add(AuditLog(company_id=company.id, actor_id=user.id, action="bot.configured"))
     session.commit()
@@ -528,6 +543,7 @@ def rotate_bot(slug: str, payload: BotRotateInput, user: User = Depends(current_
     username = telegram_get_me(payload.dedicated_token)
     if username is None:
         raise HTTPException(status_code=422, detail="Dedicated bot could not be verified")
+    configuration.webhook_secret_hash = register_dedicated_webhook(payload.dedicated_token, company.id, settings)
     configuration.username = username
     configuration.token_ciphertext = encrypt_bot_token(payload.dedicated_token, settings)
     configuration.token_last4 = payload.dedicated_token[-4:]
@@ -549,6 +565,7 @@ def remove_dedicated_bot(slug: str, user: User = Depends(current_user), session:
     configuration.username = setting_value(session, "shared_bot_username", settings.shared_bot_username or "") or None
     configuration.token_ciphertext = None
     configuration.token_last4 = None
-    configuration.status = "ready" if configuration.username else "not_configured"
+    configuration.webhook_secret_hash = None
+    configuration.status = "ready" if configuration.username and settings.shared_bot_token and settings.shared_webhook_secret else "not_configured"
     session.add(AuditLog(company_id=company.id, actor_id=user.id, action="bot.removed"))
     session.commit()

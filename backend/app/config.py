@@ -1,4 +1,5 @@
 from functools import lru_cache
+import re
 
 from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -17,6 +18,9 @@ class Settings(BaseSettings):
     cors_origins: str = "http://localhost:3000"
     otp_provider: str = "console"
     shared_bot_username: str | None = None
+    shared_bot_token: str | None = None
+    shared_webhook_secret: str | None = None
+    backend_public_url: str | None = None
     farazhonar_owner_email: str | None = None
     farazhonar_allowed_cidr: str = "192.168.10.0/24"
     app_public_url: str = "http://localhost:3000"
@@ -51,6 +55,12 @@ class Settings(BaseSettings):
             raise ValueError("OTP_PROVIDER=console is not allowed in production")
         if self.otp_provider == "smtp" and not all((self.smtp_host, self.smtp_username, self.smtp_password, self.smtp_from_email)):
             raise ValueError("SMTP configuration is required when OTP_PROVIDER=smtp")
+        if self.backend_public_url and not self.backend_public_url.startswith("https://"):
+            raise ValueError("BACKEND_PUBLIC_URL must use HTTPS in production")
+        if self.shared_bot_token and not self.shared_webhook_secret:
+            raise ValueError("SHARED_WEBHOOK_SECRET is required with SHARED_BOT_TOKEN")
+        if self.shared_webhook_secret and not re.fullmatch(r"[A-Za-z0-9_-]{1,256}", self.shared_webhook_secret):
+            raise ValueError("SHARED_WEBHOOK_SECRET has invalid Telegram characters")
         return self
 
     @property

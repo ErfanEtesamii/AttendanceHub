@@ -63,3 +63,35 @@ def telegram_get_me(token: str) -> str | None:
     except (httpx.HTTPError, ValueError, TypeError, KeyError):
         return None
     return None
+
+
+def telegram_set_webhook(token: str, url: str, secret: str) -> bool:
+    """Register only a fixed-host Telegram API request and a public HTTPS callback."""
+    if not validate_dedicated_token(token) or not url.startswith("https://"):
+        return False
+    try:
+        response = httpx.post(
+            f"https://api.telegram.org/bot{token}/setWebhook",
+            json={"url": url, "secret_token": secret, "allowed_updates": ["message"]},
+            timeout=5.0,
+            follow_redirects=False,
+        )
+        return response.status_code == 200 and response.json().get("ok") is True
+    except (httpx.HTTPError, ValueError, TypeError, AttributeError):
+        return False
+
+
+def telegram_send_message(token: str, chat_id: int, text: str) -> bool:
+    """Send a fixed application message to an already verified private Telegram chat."""
+    if not validate_dedicated_token(token) or chat_id <= 0:
+        return False
+    try:
+        response = httpx.post(
+            f"https://api.telegram.org/bot{token}/sendMessage",
+            json={"chat_id": chat_id, "text": text},
+            timeout=5.0,
+            follow_redirects=False,
+        )
+        return response.status_code == 200 and response.json().get("ok") is True
+    except (httpx.HTTPError, ValueError, TypeError, AttributeError):
+        return False

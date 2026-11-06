@@ -9,6 +9,7 @@ from app.client_ip import resolve_client_ip
 from app.routers.auth import router as auth_router
 from app.routers.companies import router as companies_router
 from app.routers.platform import router as platform_router
+from app.routers.telegram import router as telegram_router
 
 settings = get_settings()
 app = FastAPI(title=settings.app_name, version="0.1.0", docs_url=None, redoc_url=None)
@@ -47,6 +48,7 @@ app.add_middleware(
 app.include_router(auth_router)
 app.include_router(companies_router)
 app.include_router(platform_router)
+app.include_router(telegram_router)
 
 
 @app.get("/api/v1/health", tags=["operations"])
