@@ -1,12 +1,14 @@
 from datetime import datetime, timedelta, timezone
 from ipaddress import ip_network
 import json
+from pathlib import Path
 import re
 import secrets
 from smtplib import SMTPException
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi.responses import FileResponse
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -229,7 +231,7 @@ def create_company(payload: CompanyCreateInput, user: User = Depends(current_use
 @router.get("/{slug}")
 def get_company(slug: str, user: User = Depends(current_user), session: Session = Depends(get_session)) -> dict[str, str | None]:
     company = require_company_permission(slug, user, session, "company.read")
-    return {"name": company.name, "name_en": company.name_en, "industry": company.industry, "city": company.city, "phone": company.phone, "timezone": company.timezone}
+    return {"name": company.name, "name_en": company.name_en, "industry": company.industry, "city": company.city, "phone": company.phone, "timezone": company.timezone, "logo_url": f"/api/v1/companies/{slug}/logo" if company.logo_path else None}
 
 
 @router.patch("/{slug}")
@@ -243,6 +245,63 @@ def update_company(slug: str, payload: CompanyUpdateInput, user: User = Depends(
     session.add(AuditLog(company_id=company.id, actor_id=user.id, action="company.updated"))
     session.commit()
     return {"name": company.name, "name_en": company.name_en}
+
+
+def logo_format(data: bytes) -> tuple[str, str] | None:
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png", ".png"
+    if data.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg", ".jpg"
+    if len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp", ".webp"
+    return None
+
+
+@router.post("/{slug}/logo")
+async def upload_logo(slug: str, request: Request, user: User = Depends(current_user), session: Session = Depends(get_session), settings: Settings = Depends(get_settings)) -> dict[str, str]:
+    company = get_company_context(slug, user, session, "company.edit", ("active", "pending_review")).company
+    allowed = {"image/png", "image/jpeg", "image/webp"}
+    if request.headers.get("content-type", "").lower() not in allowed:
+        raise HTTPException(status_code=415, detail="Unsupported logo type")
+    chunks: list[bytes] = []
+    total = 0
+    async for chunk in request.stream():
+        total += len(chunk)
+        if total > 2_097_152:
+            raise HTTPException(status_code=413, detail="Logo is too large")
+        chunks.append(chunk)
+    data = b"".join(chunks)
+    detected = logo_format(data)
+    if detected is None or detected[0] != request.headers["content-type"].lower():
+        raise HTTPException(status_code=415, detail="Logo content does not match type")
+    root = Path(settings.logo_storage_dir).resolve()
+    root.mkdir(parents=True, exist_ok=True)
+    filename = f"{secrets.token_hex(16)}{detected[1]}"
+    path = root / filename
+    old_filename = company.logo_path
+    try:
+        path.write_bytes(data)
+        company.logo_path = filename
+        session.add(AuditLog(company_id=company.id, actor_id=user.id, action="company.logo_updated"))
+        session.commit()
+    except Exception:
+        path.unlink(missing_ok=True)
+        raise
+    if old_filename and re.fullmatch(r"[0-9a-f]{32}\.(?:png|jpg|webp)", old_filename):
+        (root / old_filename).unlink(missing_ok=True)
+    return {"url": f"/api/v1/companies/{slug}/logo"}
+
+
+@router.get("/{slug}/logo")
+def get_logo(slug: str, user: User = Depends(current_user), session: Session = Depends(get_session), settings: Settings = Depends(get_settings)) -> FileResponse:
+    company = get_company_context(slug, user, session, None).company
+    if not company.logo_path or not re.fullmatch(r"[0-9a-f]{32}\.(?:png|jpg|webp)", company.logo_path):
+        raise HTTPException(status_code=404, detail="Logo not found")
+    path = Path(settings.logo_storage_dir).resolve() / company.logo_path
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail="Logo not found")
+    media_type = {".png": "image/png", ".jpg": "image/jpeg", ".webp": "image/webp"}[path.suffix]
+    return FileResponse(path, media_type=media_type, headers={"Content-Disposition": f'inline; filename="logo{path.suffix}"', "X-Content-Type-Options": "nosniff", "Cache-Control": "private, no-store"})
 
 
 @router.get("/{slug}/work-calendar")

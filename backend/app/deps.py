@@ -27,9 +27,9 @@ class CompanyContext:
     user: User
 
 
-def get_company_context(slug: str, user: User, session: Session, required_permission: str | None) -> CompanyContext:
+def get_company_context(slug: str, user: User, session: Session, required_permission: str | None, allowed_statuses: tuple[str, ...] = ("active",)) -> CompanyContext:
     company = session.scalar(select(Company).where(Company.slug == slug))
     membership = session.scalar(select(Membership).where(Membership.company_id == company.id, Membership.user_id == user.id)) if company else None
-    if company is None or company.status != "active" or membership is None or membership.status != "active" or (required_permission is not None and not has_permission(membership.role, required_permission)):
+    if company is None or company.status not in allowed_statuses or membership is None or membership.status != "active" or (required_permission is not None and not has_permission(membership.role, required_permission)):
         raise HTTPException(status_code=404, detail="Company not found")
     return CompanyContext(company=company, membership=membership, user=user)

@@ -21,6 +21,7 @@ class Settings(BaseSettings):
     shared_bot_token: str | None = None
     shared_webhook_secret: str | None = None
     backend_public_url: str | None = None
+    logo_storage_dir: str = "uploads/logos"
     farazhonar_owner_email: str | None = None
     farazhonar_allowed_cidr: str = "192.168.10.0/24"
     app_public_url: str = "http://localhost:3000"

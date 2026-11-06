@@ -11,3 +11,4 @@ coverage/
 dist/
 htmlcov/
 backend/.venv/
+backend/uploads/

@@ -1,4 +1,5 @@
 {
+  "logoUpload": { "label": "Company logo (optional; PNG, JPEG or WebP, up to 2 MB)", "error": "The company was created, but the logo upload failed. You can upload it from company settings." },
   "common": { "brand": "AttendHub", "loading": "Loading…", "dashboard": "Back to dashboard" },
   "landing": { "title": "Simple, secure attendance onboarding", "description": "AttendHub's multi-tenant foundation is being prepared." },
   "session": { "refreshing": "Restoring session…" },

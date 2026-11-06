@@ -39,6 +39,10 @@ jobs:
       - uses: actions/setup-python@v5
         with: { python-version: "3.13" }
       - run: pip install -r requirements.txt
+      - name: Audit Python dependencies
+        run: |
+          pip install pip-audit
+          pip-audit -r requirements.txt --strict
       - name: Generate ephemeral test secrets
         run: |
           python -c "import os,secrets; f=open(os.environ['GITHUB_ENV'],'a'); f.write('JWT_SECRET='+secrets.token_urlsafe(48)+'\nENCRYPTION_KEY='+secrets.token_urlsafe(48)+'\n'); f.close()"
@@ -55,7 +59,9 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: "22" }
-      - run: npm install
+      - run: npm ci
+      - name: Audit high-severity npm dependencies
+        run: npm audit --audit-level=high
       - run: npm run lint
       - run: npm run typecheck
       - run: npm run build

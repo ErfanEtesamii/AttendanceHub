@@ -26,6 +26,7 @@ All notable changes to this project are documented in this file.
 - Client-side QR for Telegram linking, editable work calendars and holidays, and a company setup checklist backed by stored activity.
 - Company settings with ownership transfer and confirmed suspension/deletion; system-seeded companies remain protected from ordinary owners.
 - Idempotent Faraz Honar seeding with calendar, pending verified-email owner invitation, and safe legacy slug migration.
+- Company logo upload with server-side size and magic-byte checks, private file serving, and a persistent Compose volume.
 
 ### Known gaps
 - The onboarding map and logo upload, comprehensive tenant and browser E2E tests, and production deployment validation are still pending.

@@ -77,10 +77,12 @@ export default function NewCompanyPage() {
   const [submitting, setSubmitting] = useState(false);
   const [slugCheck, setSlugCheck] = useState<{ slug: string; available: boolean } | null>(null);
   const [message, setMessage] = useState("");
+  const [logoFile, setLogoFile] = useState<File | null>(null);
   const [success, setSuccess] = useState<{ slug: string; status: string } | null>(null);
   const [locale] = useState<"fa" | "en">(() => typeof document !== "undefined" && document.documentElement.lang === "en" ? "en" : "fa");
   const slugAvailable = slugCheck?.slug === data.slug ? slugCheck.available : null;
   const t = locale === "en" ? en.companyWizard : fa.companyWizard;
+  const logoText = locale === "en" ? en.logoUpload : fa.logoUpload;
 
   function update<K extends keyof WizardData>(key: K, value: WizardData[K]) {
     setData((current) => ({ ...current, [key]: value }));
@@ -159,9 +161,15 @@ export default function NewCompanyPage() {
         dedicated_token: data.bot_mode === "dedicated" ? data.dedicated_token : null,
       }),
     }).catch(() => null);
-    setSubmitting(false);
-    if (!response?.ok) { setMessage(t.error); return; }
+    if (!response?.ok) { setSubmitting(false); setMessage(t.error); return; }
     const result = await response.json();
+    if (logoFile) {
+      const uploaded = await fetch(`/api/v1/companies/${encodeURIComponent(result.slug)}/logo`, {
+        method: "POST", headers: { "Content-Type": logoFile.type }, body: logoFile,
+      }).catch(() => null);
+      if (!uploaded?.ok) setMessage(logoText.error);
+    }
+    setSubmitting(false);
     setSuccess({ slug: result.slug, status: result.status });
   }
 
@@ -184,6 +192,7 @@ export default function NewCompanyPage() {
   if (!loaded) return <main className="mx-auto max-w-3xl p-8" aria-busy="true">{t.loading}</main>;
   if (success) return <main className="mx-auto max-w-3xl p-8">
     <h1 className="text-3xl font-bold">{success.status === "pending_review" ? t.pending : t.success}</h1>
+    {message && <p role="status" className="mt-4">{message}</p>}
     {success.status === "active" && <Link href={`/c/${success.slug}/admin`} className="mt-6 inline-block rounded bg-[var(--primary)] px-4 py-2 text-white">{t.enterAdmin}</Link>}
   </main>;
 
@@ -204,6 +213,7 @@ export default function NewCompanyPage() {
         <label className="block">{t.city}<input className={inputClass} value={data.city} onChange={(event) => update("city", event.target.value)} /></label>
         <label className="block">{t.phone}<input dir="ltr" className={inputClass} value={data.phone} onChange={(event) => update("phone", event.target.value)} /></label>
         <label className="block">{t.registrationId}<input className={inputClass} value={data.registration_id} onChange={(event) => update("registration_id", event.target.value)} /></label>
+        <label className="block">{logoText.label}<input type="file" accept="image/png,image/jpeg,image/webp" className={inputClass} onChange={(event) => { const file = event.target.files?.[0] ?? null; setLogoFile(file && file.size <= 2_097_152 && ["image/png", "image/jpeg", "image/webp"].includes(file.type) ? file : null); if (file && (file.size > 2_097_152 || !["image/png", "image/jpeg", "image/webp"].includes(file.type))) setMessage(logoText.label); }} /></label>
       </>}
       {step === 2 && <>
         <label className="block">{t.timezone}<input dir="ltr" className={inputClass} value={data.timezone} onChange={(event) => update("timezone", event.target.value)} /></label>
