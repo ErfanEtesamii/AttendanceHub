@@ -143,6 +143,20 @@ class MembershipRoleUpdateInput(BaseModel):
     role: str = Field(pattern="^(admin|manager|hr|employee)$")
 
 
+class MembershipStatusInput(BaseModel):
+    status: Literal["active", "suspended"]
+
+
+class MembershipManagerInput(BaseModel):
+    manager_id: str | None = None
+
+
+class TransferOwnershipInput(BaseModel):
+    target_member_id: str
+    confirmation_slug: str
+    current_password: str = Field(min_length=1, max_length=128)
+
+
 class BotConfigurationInput(BaseModel):
     mode: str = Field(pattern="^(shared|dedicated)$")
     username: str | None = Field(default=None, max_length=128)

@@ -2,6 +2,7 @@
 
 import os
 from uuid import uuid4
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
@@ -16,7 +17,7 @@ def test_register_verify_session_and_logout_all(monkeypatch: pytest.MonkeyPatch,
     from app.database import SessionLocal
     from app.config import get_settings
     from app.main import app
-    from app.models import BotConfiguration, Company, OtpChallenge, PlatformSetting, User
+    from app.models import BotConfiguration, Company, Membership, OtpChallenge, PlatformSetting, User
     from app.security import hash_password, issue_access_token
     import app.routers.auth as auth_router
     import app.routers.companies as companies_router
@@ -171,6 +172,65 @@ def test_register_verify_session_and_logout_all(monkeypatch: pytest.MonkeyPatch,
                     headers={"origin": "http://localhost:3000"},
                     json={"name": "Unauthorized change"},
                 ).status_code == 404
+                with SessionLocal() as session:
+                    target_company = session.scalar(select(Company).where(Company.slug == slug))
+                    membership = Membership(company_id=target_company.id, user_id=other.id, role="hr")
+                    session.add(membership)
+                    session.commit()
+                forbidden_invite = other_client.post(
+                    f"/api/v1/companies/{slug}/invitations",
+                    headers={"origin": "http://localhost:3000"},
+                    json={"email": "invitee@example.com", "role": "admin"},
+                )
+                assert forbidden_invite.status_code == 403, forbidden_invite.text
+                with SessionLocal() as session:
+                    membership = session.scalar(select(Membership).where(Membership.user_id == other.id, Membership.company_id == target_company.id))
+                    membership.role = "manager"
+                    session.commit()
+                members = other_client.get(f"/api/v1/companies/{slug}/members")
+                assert members.status_code == 200, members.text
+                assert all("email" not in item for item in members.json())
+                invitation_links: list[str] = []
+
+                class InvitationMailer:
+                    def send(self, recipient: str, url: str) -> None:
+                        assert recipient == other_email
+                        invitation_links.append(url)
+
+                monkeypatch.setattr(companies_router, "get_invitation_sender", lambda settings: InvitationMailer())
+                invited = client.post(
+                    f"/api/v1/companies/{slug}/invitations",
+                    headers={"origin": "http://localhost:3000"},
+                    json={"email": other_email, "role": "employee"},
+                )
+                assert invited.status_code == 201, invited.text
+                assert len(invitation_links) == 1
+                invitation_token = parse_qs(urlsplit(invitation_links[0]).query)["token"][0]
+                assert invitation_token not in invited.text + caplog.text
+                accepted = other_client.post(
+                    "/api/v1/companies/invitations/accept",
+                    headers={"origin": "http://localhost:3000"},
+                    json={"token": invitation_token},
+                )
+                assert accepted.status_code == 200, accepted.text
+                with SessionLocal() as session:
+                    primary_user = session.scalar(select(User).where(User.email == email))
+                    owner_membership = session.scalar(select(Membership).where(Membership.company_id == target_company.id, Membership.user_id == primary_user.id))
+                    other_membership = session.scalar(select(Membership).where(Membership.company_id == target_company.id, Membership.user_id == other.id))
+                    owner_member_id = str(owner_membership.id)
+                    other_member_id = str(other_membership.id)
+                transferred = client.post(
+                    f"/api/v1/companies/{slug}/transfer-ownership",
+                    headers={"origin": "http://localhost:3000"},
+                    json={"target_member_id": other_member_id, "confirmation_slug": slug, "current_password": "ValidPass1!"},
+                )
+                assert transferred.status_code == 200, transferred.text
+                restored = other_client.post(
+                    f"/api/v1/companies/{slug}/transfer-ownership",
+                    headers={"origin": "http://localhost:3000"},
+                    json={"target_member_id": owner_member_id, "confirmation_slug": slug, "current_password": "ValidPass1!"},
+                )
+                assert restored.status_code == 200, restored.text
 
             enabled = client.patch(
                 "/api/v1/auth/two-factor",

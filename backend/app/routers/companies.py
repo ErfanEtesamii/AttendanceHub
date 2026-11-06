@@ -2,6 +2,8 @@ from datetime import datetime, timedelta, timezone
 from ipaddress import ip_network
 import json
 import re
+from smtplib import SMTPException
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import func, select
@@ -18,10 +20,19 @@ from app.bots import decrypt_bot_token, encrypt_bot_token, has_decryptable_token
 from app.models import AttendancePolicy, AuditLog, BotConfiguration, Company, CompanyWorkCalendar, DraftCompany, Invitation, Membership, PolicyGeofence, PolicyIpRange, User
 from app.platform_settings import setting_value
 from app.rate_limit import allow_request
-from app.schemas import AttendancePolicyTestInput, AttendancePolicyUpdateInput, BotConfigurationInput, BotRotateInput, CompanyCreateInput, CompanyUpdateInput, DraftCompanyInput, InvitationAcceptInput, InvitationCreateInput, MembershipRoleUpdateInput
-from app.security import new_refresh_token, token_digest
+from app.mail import get_invitation_sender
+from app.schemas import AttendancePolicyTestInput, AttendancePolicyUpdateInput, BotConfigurationInput, BotRotateInput, CompanyCreateInput, CompanyUpdateInput, DraftCompanyInput, InvitationAcceptInput, InvitationCreateInput, MembershipManagerInput, MembershipRoleUpdateInput, MembershipStatusInput, TransferOwnershipInput
+from app.security import new_refresh_token, token_digest, verify_password
 
 router = APIRouter(prefix="/api/v1/companies", tags=["companies"])
+ROLE_RANK = {"employee": 0, "manager": 1, "hr": 2, "admin": 3, "owner": 4}
+
+
+def resource_id(value: str) -> UUID:
+    try:
+        return UUID(value)
+    except ValueError:
+        raise HTTPException(status_code=404, detail="Resource not found")
 
 
 def draft_contains_secret(value: object) -> bool:
@@ -313,14 +324,12 @@ def list_members(slug: str, user: User = Depends(current_user), session: Session
 
 
 @router.patch("/{slug}/members/{member_id}/status")
-def update_member_status(slug: str, member_id: str, member_status: str, user: User = Depends(current_user), session: Session = Depends(get_session)) -> dict[str, str]:
+def update_member_status(slug: str, member_id: str, payload: MembershipStatusInput, user: User = Depends(current_user), session: Session = Depends(get_session)) -> dict[str, str]:
     company = require_company_permission(slug, user, session, "members.manage")
-    if member_status not in {"active", "suspended"}:
-        raise HTTPException(status_code=422, detail="Invalid member status")
-    membership = session.scalar(select(Membership).where(Membership.id == member_id, Membership.company_id == company.id))
+    membership = session.scalar(select(Membership).where(Membership.id == resource_id(member_id), Membership.company_id == company.id).with_for_update())
     if membership is None or membership.role == "owner" or membership.user_id == user.id:
         raise HTTPException(status_code=404, detail="Member not found")
-    membership.status = member_status
+    membership.status = payload.status
     session.add(AuditLog(company_id=company.id, actor_id=user.id, action="member.status_updated"))
     session.commit()
     return {"id": str(membership.id), "status": membership.status}
@@ -328,13 +337,22 @@ def update_member_status(slug: str, member_id: str, member_status: str, user: Us
 
 @router.post("/{slug}/invitations", status_code=status.HTTP_201_CREATED)
 def create_invitation(slug: str, payload: InvitationCreateInput, user: User = Depends(current_user), session: Session = Depends(get_session), settings: Settings = Depends(get_settings)) -> dict[str, str]:
-    company = require_company_permission(slug, user, session, "members.invite")
+    context = get_company_context(slug, user, session, "members.invite")
+    company = context.company
+    if ROLE_RANK[payload.role] > ROLE_RANK[context.membership.role]:
+        raise HTTPException(status_code=403, detail="Cannot invite a higher role")
     token = new_refresh_token()
     invitation = Invitation(company_id=company.id, email=str(payload.email).lower(), role=payload.role, token_hash=token_digest(token), expires_at=datetime.now(timezone.utc) + timedelta(days=7))
-    session.add(invitation)
-    session.add(AuditLog(company_id=company.id, actor_id=user.id, action="invitation.created")); session.commit()
-    # Delivery is intentionally isolated from the API response; do not expose tokens to callers.
-    if settings.environment == "development": print(f"Invitation URL: {settings.app_public_url}/dashboard/invitations?token={token}")
+    try:
+        sender = get_invitation_sender(settings)
+        session.add(invitation)
+        session.flush()
+        sender.send(invitation.email, f"{settings.app_public_url}/dashboard/invitations?token={token}")
+        session.add(AuditLog(company_id=company.id, actor_id=user.id, action="invitation.created"))
+        session.commit()
+    except (RuntimeError, OSError, SMTPException):
+        session.rollback()
+        raise HTTPException(status_code=503, detail="Invitation email is unavailable")
     return {"status": "created"}
 
 
@@ -348,7 +366,7 @@ def list_invitations(slug: str, user: User = Depends(current_user), session: Ses
 @router.delete("/{slug}/invitations/{invitation_id}", status_code=status.HTTP_204_NO_CONTENT)
 def revoke_invitation(slug: str, invitation_id: str, user: User = Depends(current_user), session: Session = Depends(get_session)) -> None:
     company = require_company_permission(slug, user, session, "members.invite")
-    invitation = session.scalar(select(Invitation).where(Invitation.id == invitation_id, Invitation.company_id == company.id, Invitation.accepted_at.is_(None)))
+    invitation = session.scalar(select(Invitation).where(Invitation.id == resource_id(invitation_id), Invitation.company_id == company.id, Invitation.accepted_at.is_(None)))
     if invitation is None:
         raise HTTPException(status_code=404, detail="Invitation not found")
     session.delete(invitation)
@@ -376,14 +394,70 @@ def accept_invitation(payload: InvitationAcceptInput, user: User = Depends(curre
 
 @router.patch("/{slug}/members/id/{member_id}/role")
 def update_member_role_by_id(slug: str, member_id: str, payload: MembershipRoleUpdateInput, user: User = Depends(current_user), session: Session = Depends(get_session)) -> dict[str, str]:
-    company = require_company_permission(slug, user, session, "members.manage")
-    membership = session.scalar(select(Membership).where(Membership.id == member_id, Membership.company_id == company.id))
+    context = get_company_context(slug, user, session, "members.manage")
+    company = context.company
+    if ROLE_RANK[payload.role] > ROLE_RANK[context.membership.role]:
+        raise HTTPException(status_code=403, detail="Cannot assign a higher role")
+    membership = session.scalar(select(Membership).where(Membership.id == resource_id(member_id), Membership.company_id == company.id).with_for_update())
     if membership is None or membership.role == "owner" or membership.user_id == user.id:
         raise HTTPException(status_code=404, detail="Member not found")
     membership.role = payload.role
     session.add(AuditLog(company_id=company.id, actor_id=user.id, action="member.role_updated"))
     session.commit()
     return {"id": str(membership.id), "role": membership.role}
+
+
+@router.patch("/{slug}/members/id/{member_id}/manager")
+def update_member_manager(slug: str, member_id: str, payload: MembershipManagerInput, user: User = Depends(current_user), session: Session = Depends(get_session)) -> dict[str, str | None]:
+    company = require_company_permission(slug, user, session, "members.manage")
+    membership = session.scalar(select(Membership).where(Membership.id == resource_id(member_id), Membership.company_id == company.id).with_for_update())
+    if membership is None:
+        raise HTTPException(status_code=404, detail="Member not found")
+    if payload.manager_id is None:
+        membership.manager_id = None
+    else:
+        manager = session.scalar(select(Membership).where(Membership.id == resource_id(payload.manager_id), Membership.company_id == company.id, Membership.status == "active").with_for_update())
+        if manager is None or manager.role not in {"owner", "admin", "manager"}:
+            raise HTTPException(status_code=404, detail="Manager not found")
+        seen = {membership.id}
+        cursor = manager
+        while cursor is not None:
+            if cursor.id in seen:
+                raise HTTPException(status_code=422, detail="Manager cycle is not allowed")
+            seen.add(cursor.id)
+            cursor = session.scalar(select(Membership).where(Membership.id == cursor.manager_id, Membership.company_id == company.id)) if cursor.manager_id else None
+        membership.manager_id = manager.id
+    session.add(AuditLog(company_id=company.id, actor_id=user.id, action="member.manager_updated"))
+    session.commit()
+    return {"id": str(membership.id), "manager_id": str(membership.manager_id) if membership.manager_id else None}
+
+
+@router.delete("/{slug}/members/id/{member_id}", status_code=status.HTTP_204_NO_CONTENT)
+def remove_member(slug: str, member_id: str, user: User = Depends(current_user), session: Session = Depends(get_session)) -> None:
+    company = require_company_permission(slug, user, session, "members.manage")
+    membership = session.scalar(select(Membership).where(Membership.id == resource_id(member_id), Membership.company_id == company.id).with_for_update())
+    if membership is None or membership.role == "owner" or membership.user_id == user.id:
+        raise HTTPException(status_code=404, detail="Member not found")
+    session.delete(membership)
+    session.add(AuditLog(company_id=company.id, actor_id=user.id, action="member.removed"))
+    session.commit()
+
+
+@router.post("/{slug}/transfer-ownership")
+def transfer_ownership(slug: str, payload: TransferOwnershipInput, user: User = Depends(current_user), session: Session = Depends(get_session)) -> dict[str, str]:
+    context = get_company_context(slug, user, session, "company.danger")
+    company = context.company
+    if context.membership.role != "owner" or payload.confirmation_slug != slug or not verify_password(payload.current_password, user.password_hash):
+        raise HTTPException(status_code=403, detail="Ownership confirmation failed")
+    old_owner = session.scalar(select(Membership).where(Membership.id == context.membership.id, Membership.company_id == company.id).with_for_update())
+    new_owner = session.scalar(select(Membership).where(Membership.id == resource_id(payload.target_member_id), Membership.company_id == company.id, Membership.status == "active").with_for_update())
+    if new_owner is None or new_owner.id == old_owner.id or new_owner.role == "owner":
+        raise HTTPException(status_code=404, detail="Target member not found")
+    old_owner.role = "admin"
+    new_owner.role = "owner"
+    session.add(AuditLog(company_id=company.id, actor_id=user.id, action="company.ownership_transferred"))
+    session.commit()
+    return {"status": "transferred", "new_owner_member_id": str(new_owner.id)}
 
 
 @router.get("/{slug}/bot")

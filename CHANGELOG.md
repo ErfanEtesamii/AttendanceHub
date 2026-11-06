@@ -21,6 +21,7 @@ All notable changes to this project are documented in this file.
 - Legacy attendance policy backfill, CIDR width checks, real-IP policy test, and location fix freshness checks.
 - Company onboarding drafts, slug availability, persisted work calendars, platform review controls, a five-step registration flow, and dedicated bot identity checks through Telegram `getMe`.
 - Automatic session renewal through a short-lived access cookie and a non-authorizing session hint; server-side guards for dashboard, company admin, and platform pages; platform search and settings UI.
+- Role-ceiling checks for invitations and role changes, tenant-scoped manager assignment, ownership transfer with password confirmation, and SMTP invitation delivery without token logging.
 
 ### Known gaps
 - The onboarding map and logo upload, Telegram webhook and account linking, comprehensive tenant and browser E2E tests, and production deployment validation are still pending.
