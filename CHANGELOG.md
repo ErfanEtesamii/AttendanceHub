@@ -29,6 +29,7 @@ All notable changes to this project are documented in this file.
 - Company logo upload with server-side size and magic-byte checks, private file serving, and a persistent Compose volume.
 - Leaflet location selection in the onboarding and policy screens, clearer privacy details, and pure advisory location-anomaly rules.
 - PostgreSQL-backed cross-tenant route and role-read matrix checks, plus streamed request-body size enforcement.
+- Server-side member search, role/status filters and pagination, Telegram connection indicator, and audit action/actor/date filters with pagination.
 
 ### Known gaps
 - The onboarding map and logo upload, comprehensive tenant and browser E2E tests, and production deployment validation are still pending.

@@ -21,7 +21,7 @@ from app.attendance import haversine_meters, ip_matches_cidr, location_is_allowe
 from app.client_ip import resolve_client_ip
 from app.company_rules import is_reserved_slug
 from app.bots import decrypt_bot_token, encrypt_bot_token, has_decryptable_token, telegram_get_me, telegram_set_webhook
-from app.models import AttendancePolicy, AuditLog, BotConfiguration, Company, CompanyHoliday, CompanyWorkCalendar, DraftCompany, Invitation, Membership, PolicyGeofence, PolicyIpRange, TelegramJoinToken, User
+from app.models import AttendancePolicy, AuditLog, BotConfiguration, Company, CompanyHoliday, CompanyWorkCalendar, DraftCompany, Invitation, Membership, PolicyGeofence, PolicyIpRange, TelegramIdentity, TelegramJoinToken, User
 from app.platform_settings import setting_value
 from app.rate_limit import allow_request
 from app.mail import get_invitation_sender
@@ -434,28 +434,47 @@ def test_attendance_policy(slug: str, payload: AttendancePolicyTestInput, reques
 
 
 @router.get("/{slug}/audit")
-def list_audit(slug: str, action: str | None = None, limit: int = 100, user: User = Depends(current_user), session: Session = Depends(get_session)) -> list[dict[str, str]]:
+def list_audit(slug: str, action: str | None = None, actor_id: str | None = None, from_date: datetime | None = None, to_date: datetime | None = None, limit: int = 20, offset: int = 0, user: User = Depends(current_user), session: Session = Depends(get_session)) -> list[dict[str, str | None]]:
     company = require_company_permission(slug, user, session, "audit.read")
-    if limit < 1 or limit > 100:
-        raise HTTPException(status_code=422, detail="Invalid limit")
+    if limit < 1 or limit > 100 or offset < 0 or offset > 100_000 or (from_date and from_date.tzinfo is None) or (to_date and to_date.tzinfo is None) or (from_date and to_date and from_date > to_date):
+        raise HTTPException(status_code=422, detail="Invalid audit filters")
     statement = select(AuditLog).where(AuditLog.company_id == company.id)
     if action:
         statement = statement.where(AuditLog.action == action)
-    entries = session.scalars(statement.order_by(AuditLog.created_at.desc()).limit(limit)).all()
-    return [{"action": entry.action, "created_at": entry.created_at.isoformat()} for entry in entries]
+    if actor_id:
+        statement = statement.where(AuditLog.actor_id == resource_id(actor_id))
+    if from_date:
+        statement = statement.where(AuditLog.created_at >= from_date)
+    if to_date:
+        statement = statement.where(AuditLog.created_at <= to_date)
+    entries = session.scalars(statement.order_by(AuditLog.created_at.desc(), AuditLog.id.desc()).offset(offset).limit(limit)).all()
+    return [{"id": str(entry.id), "action": entry.action, "actor_id": str(entry.actor_id) if entry.actor_id else None, "created_at": entry.created_at.isoformat()} for entry in entries]
 
 
 @router.get("/{slug}/members")
-def list_members(slug: str, user: User = Depends(current_user), session: Session = Depends(get_session)) -> list[dict[str, str]]:
+def list_members(slug: str, search: str | None = None, role: str | None = None, member_status: str | None = None, limit: int = 100, offset: int = 0, user: User = Depends(current_user), session: Session = Depends(get_session)) -> list[dict[str, str | bool | None]]:
     context = get_company_context(slug, user, session, "members.read")
     company = context.company
-    rows = session.execute(select(User, Membership).join(Membership).where(Membership.company_id == company.id)).all()
+    if limit < 1 or limit > 100 or offset < 0 or offset > 100_000 or (role and role not in ROLE_RANK) or (member_status and member_status not in {"active", "suspended"}) or (search and len(search) > 100):
+        raise HTTPException(status_code=422, detail="Invalid member filters")
+    statement = select(User, Membership).join(Membership).where(Membership.company_id == company.id)
+    if role:
+        statement = statement.where(Membership.role == role)
+    if member_status:
+        statement = statement.where(Membership.status == member_status)
+    if search:
+        term = search.replace("%", r"\%").replace("_", r"\_")
+        statement = statement.where(User.name.ilike(f"%{term}%", escape="\\"))
+    rows = session.execute(statement.order_by(User.name, Membership.id).offset(offset).limit(limit)).all()
     return [
         {
             "id": str(membership.id),
+            **({"user_id": str(member.id)} if context.membership.role in {"owner", "admin"} else {}),
             "name": member.name,
             "role": membership.role,
             "status": membership.status,
+            "manager_id": str(membership.manager_id) if membership.manager_id else None,
+            "telegram_connected": session.get(TelegramIdentity, member.id) is not None,
             **({"email": member.email} if context.membership.role in {"owner", "admin", "hr"} else {}),
         }
         for member, membership in rows
