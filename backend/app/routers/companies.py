@@ -50,10 +50,6 @@ def draft_contains_secret(value: object) -> bool:
         return any(draft_contains_secret(item) for item in value)
     return False
 
-def require_company_permission(slug: str, user: User, session: Session, permission: str) -> Company:
-    return get_company_context(slug, user, session, permission).company
-
-
 def register_dedicated_webhook(token: str, company_id: UUID, settings: Settings) -> str:
     secret = secrets.token_urlsafe(32)
     if settings.environment == "production" and not settings.backend_public_url:
@@ -118,7 +114,7 @@ def delete_company_draft(user: User = Depends(current_user), session: Session = 
 
 @router.get("/{slug}/overview")
 def company_overview(slug: str, user: User = Depends(current_user), session: Session = Depends(get_session)) -> dict[str, str | int | bool]:
-    company = require_company_permission(slug, user, session, "company.read")
+    company = get_company_context(slug, user, session, "company.read").company
     policy = session.get(AttendancePolicy, company.id)
     bot = session.get(BotConfiguration, company.id)
     member_count = session.scalar(select(func.count()).select_from(Membership).where(Membership.company_id == company.id, Membership.status == "active"))
@@ -231,13 +227,13 @@ def create_company(payload: CompanyCreateInput, user: User = Depends(current_use
 
 @router.get("/{slug}")
 def get_company(slug: str, user: User = Depends(current_user), session: Session = Depends(get_session)) -> dict[str, str | None]:
-    company = require_company_permission(slug, user, session, "company.read")
+    company = get_company_context(slug, user, session, "company.read").company
     return {"name": company.name, "name_en": company.name_en, "industry": company.industry, "city": company.city, "phone": company.phone, "timezone": company.timezone, "logo_url": f"/api/v1/companies/{slug}/logo" if company.logo_path else None}
 
 
 @router.patch("/{slug}")
 def update_company(slug: str, payload: CompanyUpdateInput, user: User = Depends(current_user), session: Session = Depends(get_session)) -> dict[str, str | None]:
-    company = require_company_permission(slug, user, session, "company.edit")
+    company = get_company_context(slug, user, session, "company.edit").company
     company.name = payload.name.strip()
     company.name_en = payload.name_en
     company.industry = payload.industry
@@ -307,7 +303,7 @@ def get_logo(slug: str, user: User = Depends(current_user), session: Session = D
 
 @router.get("/{slug}/work-calendar")
 def get_work_calendar(slug: str, user: User = Depends(current_user), session: Session = Depends(get_session)) -> dict:
-    company = require_company_permission(slug, user, session, "company.read")
+    company = get_company_context(slug, user, session, "company.read").company
     calendar = session.get(CompanyWorkCalendar, company.id)
     if calendar is None:
         raise HTTPException(status_code=404, detail="Work calendar not found")
@@ -316,7 +312,7 @@ def get_work_calendar(slug: str, user: User = Depends(current_user), session: Se
 
 @router.put("/{slug}/work-calendar")
 def update_work_calendar(slug: str, payload: WorkCalendarInput, user: User = Depends(current_user), session: Session = Depends(get_session)) -> dict[str, str]:
-    company = require_company_permission(slug, user, session, "company.edit")
+    company = get_company_context(slug, user, session, "company.edit").company
     calendar = session.get(CompanyWorkCalendar, company.id)
     if calendar is None:
         raise HTTPException(status_code=404, detail="Work calendar not found")
@@ -332,14 +328,14 @@ def update_work_calendar(slug: str, payload: WorkCalendarInput, user: User = Dep
 
 @router.get("/{slug}/holidays")
 def list_holidays(slug: str, user: User = Depends(current_user), session: Session = Depends(get_session)) -> list[dict[str, str]]:
-    company = require_company_permission(slug, user, session, "company.read")
+    company = get_company_context(slug, user, session, "company.read").company
     rows = session.scalars(select(CompanyHoliday).where(CompanyHoliday.company_id == company.id).order_by(CompanyHoliday.date)).all()
     return [{"id": str(row.id), "date": row.date.isoformat(), "title": row.title} for row in rows]
 
 
 @router.post("/{slug}/holidays", status_code=status.HTTP_201_CREATED)
 def add_holiday(slug: str, payload: HolidayInput, user: User = Depends(current_user), session: Session = Depends(get_session)) -> dict[str, str]:
-    company = require_company_permission(slug, user, session, "company.edit")
+    company = get_company_context(slug, user, session, "company.edit").company
     holiday = CompanyHoliday(company_id=company.id, date=payload.date, title=payload.title.strip())
     session.add(holiday)
     session.add(AuditLog(company_id=company.id, actor_id=user.id, action="holiday.created"))
@@ -353,7 +349,7 @@ def add_holiday(slug: str, payload: HolidayInput, user: User = Depends(current_u
 
 @router.delete("/{slug}/holidays/{holiday_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_holiday(slug: str, holiday_id: str, user: User = Depends(current_user), session: Session = Depends(get_session)) -> None:
-    company = require_company_permission(slug, user, session, "company.edit")
+    company = get_company_context(slug, user, session, "company.edit").company
     holiday = session.scalar(select(CompanyHoliday).where(CompanyHoliday.id == resource_id(holiday_id), CompanyHoliday.company_id == company.id))
     if holiday is None:
         raise HTTPException(status_code=404, detail="Holiday not found")
@@ -380,7 +376,7 @@ def validate_attendance_policy(mode: str, allowed_cidr: str | None, latitude: fl
 
 @router.get("/{slug}/attendance-policy")
 def get_attendance_policy(slug: str, user: User = Depends(current_user), session: Session = Depends(get_session)) -> dict[str, str | int | None]:
-    company = require_company_permission(slug, user, session, "policy.read")
+    company = get_company_context(slug, user, session, "policy.read").company
     policy = session.get(AttendancePolicy, company.id)
     if policy is None: raise HTTPException(status_code=404, detail="Policy not found")
     return {"mode": policy.mode, "allowed_cidr": policy.allowed_cidr, "latitude": policy.latitude, "longitude": policy.longitude, "radius_meters": policy.radius_meters}
@@ -388,7 +384,7 @@ def get_attendance_policy(slug: str, user: User = Depends(current_user), session
 
 @router.put("/{slug}/attendance-policy")
 def update_attendance_policy(slug: str, payload: AttendancePolicyUpdateInput, user: User = Depends(current_user), session: Session = Depends(get_session)) -> dict[str, str]:
-    company = require_company_permission(slug, user, session, "policy.edit")
+    company = get_company_context(slug, user, session, "policy.edit").company
     normalized_cidr = validate_attendance_policy(payload.mode, payload.allowed_cidr, payload.latitude, payload.longitude, payload.radius_meters, payload.confirm_wide_range)
     policy = session.get(AttendancePolicy, company.id)
     if policy is None: raise HTTPException(status_code=404, detail="Policy not found")
@@ -410,7 +406,7 @@ def update_attendance_policy(slug: str, payload: AttendancePolicyUpdateInput, us
 
 @router.post("/{slug}/attendance-policy/test")
 def test_attendance_policy(slug: str, payload: AttendancePolicyTestInput, request: Request, user: User = Depends(current_user), session: Session = Depends(get_session), settings: Settings = Depends(get_settings)) -> dict[str, bool | str | float | None]:
-    company = require_company_permission(slug, user, session, "policy.edit")
+    company = get_company_context(slug, user, session, "policy.edit").company
     policy = session.get(AttendancePolicy, company.id)
     if policy is None: raise HTTPException(status_code=404, detail="Policy not found")
     if policy.mode == "ip":
@@ -435,7 +431,7 @@ def test_attendance_policy(slug: str, payload: AttendancePolicyTestInput, reques
 
 @router.get("/{slug}/audit")
 def list_audit(slug: str, action: str | None = None, actor_id: str | None = None, from_date: datetime | None = None, to_date: datetime | None = None, limit: int = 20, offset: int = 0, user: User = Depends(current_user), session: Session = Depends(get_session)) -> list[dict[str, str | None]]:
-    company = require_company_permission(slug, user, session, "audit.read")
+    company = get_company_context(slug, user, session, "audit.read").company
     if limit < 1 or limit > 100 or offset < 0 or offset > 100_000 or (from_date and from_date.tzinfo is None) or (to_date and to_date.tzinfo is None) or (from_date and to_date and from_date > to_date):
         raise HTTPException(status_code=422, detail="Invalid audit filters")
     statement = select(AuditLog).where(AuditLog.company_id == company.id)
@@ -483,7 +479,7 @@ def list_members(slug: str, search: str | None = None, role: str | None = None, 
 
 @router.patch("/{slug}/members/{member_id}/status")
 def update_member_status(slug: str, member_id: str, payload: MembershipStatusInput, user: User = Depends(current_user), session: Session = Depends(get_session)) -> dict[str, str]:
-    company = require_company_permission(slug, user, session, "members.manage")
+    company = get_company_context(slug, user, session, "members.manage").company
     membership = session.scalar(select(Membership).where(Membership.id == resource_id(member_id), Membership.company_id == company.id).with_for_update())
     if membership is None or membership.role == "owner" or membership.user_id == user.id:
         raise HTTPException(status_code=404, detail="Member not found")
@@ -516,14 +512,14 @@ def create_invitation(slug: str, payload: InvitationCreateInput, user: User = De
 
 @router.get("/{slug}/invitations")
 def list_invitations(slug: str, user: User = Depends(current_user), session: Session = Depends(get_session)) -> list[dict[str, str | None]]:
-    company = require_company_permission(slug, user, session, "members.invite")
+    company = get_company_context(slug, user, session, "members.invite").company
     invitations = session.scalars(select(Invitation).where(Invitation.company_id == company.id).order_by(Invitation.expires_at.desc())).all()
     return [{"id": str(item.id), "email": item.email, "role": item.role, "expires_at": item.expires_at.isoformat(), "accepted_at": item.accepted_at.isoformat() if item.accepted_at else None} for item in invitations]
 
 
 @router.delete("/{slug}/invitations/{invitation_id}", status_code=status.HTTP_204_NO_CONTENT)
 def revoke_invitation(slug: str, invitation_id: str, user: User = Depends(current_user), session: Session = Depends(get_session)) -> None:
-    company = require_company_permission(slug, user, session, "members.invite")
+    company = get_company_context(slug, user, session, "members.invite").company
     invitation = session.scalar(select(Invitation).where(Invitation.id == resource_id(invitation_id), Invitation.company_id == company.id, Invitation.accepted_at.is_(None)))
     if invitation is None:
         raise HTTPException(status_code=404, detail="Invitation not found")
@@ -567,7 +563,7 @@ def update_member_role_by_id(slug: str, member_id: str, payload: MembershipRoleU
 
 @router.patch("/{slug}/members/id/{member_id}/manager")
 def update_member_manager(slug: str, member_id: str, payload: MembershipManagerInput, user: User = Depends(current_user), session: Session = Depends(get_session)) -> dict[str, str | None]:
-    company = require_company_permission(slug, user, session, "members.manage")
+    company = get_company_context(slug, user, session, "members.manage").company
     membership = session.scalar(select(Membership).where(Membership.id == resource_id(member_id), Membership.company_id == company.id).with_for_update())
     if membership is None:
         raise HTTPException(status_code=404, detail="Member not found")
@@ -592,7 +588,7 @@ def update_member_manager(slug: str, member_id: str, payload: MembershipManagerI
 
 @router.delete("/{slug}/members/id/{member_id}", status_code=status.HTTP_204_NO_CONTENT)
 def remove_member(slug: str, member_id: str, user: User = Depends(current_user), session: Session = Depends(get_session)) -> None:
-    company = require_company_permission(slug, user, session, "members.manage")
+    company = get_company_context(slug, user, session, "members.manage").company
     membership = session.scalar(select(Membership).where(Membership.id == resource_id(member_id), Membership.company_id == company.id).with_for_update())
     if membership is None or membership.role == "owner" or membership.user_id == user.id:
         raise HTTPException(status_code=404, detail="Member not found")
@@ -646,7 +642,7 @@ def delete_company(slug: str, payload: CompanyDangerInput, user: User = Depends(
 
 @router.get("/{slug}/bot")
 def get_bot_configuration(slug: str, user: User = Depends(current_user), session: Session = Depends(get_session), settings: Settings = Depends(get_settings)) -> dict[str, str | bool | None]:
-    company = require_company_permission(slug, user, session, "bot.read")
+    company = get_company_context(slug, user, session, "bot.read").company
     configuration = session.get(BotConfiguration, company.id)
     if configuration is None:
         return {"mode": "shared", "username": setting_value(session, "shared_bot_username", settings.shared_bot_username or "") or None, "dedicated_configured": False}
@@ -661,7 +657,7 @@ def get_bot_configuration(slug: str, user: User = Depends(current_user), session
 
 @router.get("/{slug}/bot/health")
 def bot_health(slug: str, user: User = Depends(current_user), session: Session = Depends(get_session), settings: Settings = Depends(get_settings)) -> dict[str, str]:
-    company = require_company_permission(slug, user, session, "bot.read")
+    company = get_company_context(slug, user, session, "bot.read").company
     configuration = session.get(BotConfiguration, company.id)
     if configuration is None or configuration.mode == "shared":
         shared_username = setting_value(session, "shared_bot_username", settings.shared_bot_username or "")
@@ -679,7 +675,7 @@ def bot_health(slug: str, user: User = Depends(current_user), session: Session =
 
 @router.put("/{slug}/bot")
 def configure_bot(slug: str, payload: BotConfigurationInput, user: User = Depends(current_user), session: Session = Depends(get_session), settings: Settings = Depends(get_settings)) -> dict[str, str]:
-    company = require_company_permission(slug, user, session, "bot.manage")
+    company = get_company_context(slug, user, session, "bot.manage").company
     bot_username = telegram_get_me(payload.dedicated_token or "") if payload.mode == "dedicated" else None
     if payload.mode == "dedicated" and bot_username is None:
         raise HTTPException(status_code=422, detail="Dedicated bot could not be verified")
@@ -707,7 +703,7 @@ def configure_bot(slug: str, payload: BotConfigurationInput, user: User = Depend
 
 @router.post("/{slug}/bot/rotate")
 def rotate_bot(slug: str, payload: BotRotateInput, user: User = Depends(current_user), session: Session = Depends(get_session), settings: Settings = Depends(get_settings)) -> dict[str, str]:
-    company = require_company_permission(slug, user, session, "bot.manage")
+    company = get_company_context(slug, user, session, "bot.manage").company
     configuration = session.get(BotConfiguration, company.id)
     if configuration is None or configuration.mode != "dedicated":
         raise HTTPException(status_code=404, detail="Dedicated bot not found")
@@ -728,7 +724,7 @@ def rotate_bot(slug: str, payload: BotRotateInput, user: User = Depends(current_
 
 @router.delete("/{slug}/bot", status_code=status.HTTP_204_NO_CONTENT)
 def remove_dedicated_bot(slug: str, user: User = Depends(current_user), session: Session = Depends(get_session), settings: Settings = Depends(get_settings)) -> None:
-    company = require_company_permission(slug, user, session, "bot.manage")
+    company = get_company_context(slug, user, session, "bot.manage").company
     configuration = session.get(BotConfiguration, company.id)
     if configuration is None:
         raise HTTPException(status_code=404, detail="Bot configuration not found")
