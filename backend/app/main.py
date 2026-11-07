@@ -26,6 +26,13 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
             same_origin_fetch = request.headers.get("sec-fetch-site") == "same-origin"
             if (origin and origin not in settings.cors_origin_list) or (not origin and not same_origin_fetch):
                 return Response(status_code=403, content="Cross-site request rejected")
+        if request.url.path.startswith("/api/") and request.method in {"POST", "PUT", "PATCH", "DELETE"}:
+            body = bytearray()
+            async for chunk in request.stream():
+                if len(body) + len(chunk) > max_body:
+                    return Response(status_code=413, content="Request body too large")
+                body.extend(chunk)
+            request._body = bytes(body)
         response = await call_next(request)
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")

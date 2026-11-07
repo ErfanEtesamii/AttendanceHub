@@ -132,6 +132,7 @@ def company_review_status(slug: str, user: User = Depends(current_user), session
     row = session.execute(
         select(Company, Membership).join(Membership).where(
             Company.slug == slug,
+            Company.status == "pending_review",
             Membership.user_id == user.id,
             Membership.role == "owner",
             Membership.status == "active",

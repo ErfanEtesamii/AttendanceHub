@@ -28,6 +28,7 @@ All notable changes to this project are documented in this file.
 - Idempotent Faraz Honar seeding with calendar, pending verified-email owner invitation, and safe legacy slug migration.
 - Company logo upload with server-side size and magic-byte checks, private file serving, and a persistent Compose volume.
 - Leaflet location selection in the onboarding and policy screens, clearer privacy details, and pure advisory location-anomaly rules.
+- PostgreSQL-backed cross-tenant route and role-read matrix checks, plus streamed request-body size enforcement.
 
 ### Known gaps
 - The onboarding map and logo upload, comprehensive tenant and browser E2E tests, and production deployment validation are still pending.
