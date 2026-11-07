@@ -91,6 +91,18 @@ class OtpVerifyInput(OtpRequestInput):
     new_password: str | None = Field(default=None, min_length=8, max_length=128)
 
 
+class IpRangeInput(BaseModel):
+    cidr: str = Field(min_length=1, max_length=64)
+    label: str | None = Field(default=None, max_length=100)
+
+
+class GeofenceInput(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+    latitude: float = Field(ge=-90, le=90, allow_inf_nan=False)
+    longitude: float = Field(ge=-180, le=180, allow_inf_nan=False)
+    radius_meters: int = Field(ge=20, le=5000)
+
+
 class CompanyCreateInput(BaseModel):
     name: str = Field(min_length=2, max_length=160)
     slug: str = Field(pattern=r"^[a-z0-9](?:[a-z0-9-]{1,62}[a-z0-9])?$")
@@ -110,6 +122,8 @@ class CompanyCreateInput(BaseModel):
     dedicated_token: str | None = Field(default=None, min_length=20, max_length=256)
     mode: str = Field(pattern="^(ip|location)$")
     allowed_cidr: str | None = Field(default=None, max_length=64)
+    ip_ranges: list[IpRangeInput] | None = Field(default=None, min_length=1, max_length=10)
+    geofences: list[GeofenceInput] | None = Field(default=None, min_length=1, max_length=10)
     confirm_wide_range: bool = False
     latitude: float | None = Field(default=None, ge=-90, le=90)
     longitude: float | None = Field(default=None, ge=-180, le=180)
@@ -152,6 +166,8 @@ class AttendancePolicyTestInput(BaseModel):
 class AttendancePolicyUpdateInput(BaseModel):
     mode: str = Field(pattern="^(ip|location)$")
     allowed_cidr: str | None = Field(default=None, max_length=64)
+    ip_ranges: list[IpRangeInput] | None = Field(default=None, min_length=1, max_length=10)
+    geofences: list[GeofenceInput] | None = Field(default=None, min_length=1, max_length=10)
     confirm_wide_range: bool = False
     latitude: float | None = Field(default=None, ge=-90, le=90)
     longitude: float | None = Field(default=None, ge=-180, le=180)

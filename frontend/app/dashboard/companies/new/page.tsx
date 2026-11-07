@@ -27,6 +27,8 @@ type WizardData = {
   late_grace_minutes: number;
   mode: Mode;
   allowed_cidr: string;
+  extra_ip_ranges: { cidr: string; label: string }[];
+  extra_geofences: { name: string; latitude: string; longitude: string; radius_meters: number }[];
   latitude: string;
   longitude: string;
   radius_meters: number;
@@ -39,7 +41,7 @@ const initialData: WizardData = {
   name: "", name_en: "", slug: "", industry: "", employee_count_range: "", city: "",
   phone: "", registration_id: "", timezone: "Asia/Tehran", weekend_days: [4],
   half_day_weekdays: [3], work_start: "09:00", work_end: "17:00", late_grace_minutes: 15,
-  mode: "ip", allowed_cidr: "", latitude: "", longitude: "", radius_meters: 100,
+  mode: "ip", allowed_cidr: "", extra_ip_ranges: [], extra_geofences: [], latitude: "", longitude: "", radius_meters: 100,
   bot_mode: "shared", dedicated_token: "", terms_accepted: false,
 };
 
@@ -54,6 +56,8 @@ const companySchema = z.object({
   late_grace_minutes: z.number().int().min(0).max(180),
   mode: z.enum(["ip", "location"]),
   allowed_cidr: z.string(),
+  extra_ip_ranges: z.array(z.object({ cidr: z.string().min(1).max(64), label: z.string().max(100) })).max(9),
+  extra_geofences: z.array(z.object({ name: z.string().min(1).max(100), latitude: z.string(), longitude: z.string(), radius_meters: z.number().int().min(20).max(5000) })).max(9),
   latitude: z.string(),
   longitude: z.string(),
   radius_meters: z.number().int().min(20).max(5000),
@@ -64,6 +68,7 @@ const companySchema = z.object({
   if (value.weekend_days.some((day) => value.half_day_weekdays.includes(day))) context.addIssue({ code: "custom", message: "work_days" });
   if (value.bot_mode === "dedicated" && value.dedicated_token.length < 20) context.addIssue({ code: "custom", message: "bot_token" });
   if (value.mode === "ip" && !value.allowed_cidr.trim()) context.addIssue({ code: "custom", message: "cidr" });
+  if (value.mode === "location" && value.extra_geofences.some((fence) => fence.latitude === "" || fence.longitude === "" || !Number.isFinite(Number(fence.latitude)) || !Number.isFinite(Number(fence.longitude)) || Math.abs(Number(fence.latitude)) > 90 || Math.abs(Number(fence.longitude)) > 180)) context.addIssue({ code: "custom", message: "coordinates" });
   if (value.mode === "location" && (
     value.latitude === "" || value.longitude === "" ||
     !Number.isFinite(Number(value.latitude)) || !Number.isFinite(Number(value.longitude)) ||
@@ -150,12 +155,14 @@ export default function NewCompanyPage() {
     if (!companySchema.safeParse(data).success || !validStep()) { setMessage(t.invalidStep); return; }
     setSubmitting(true);
     setMessage("");
-    const payload = Object.fromEntries(Object.entries(data).filter(([key]) => key !== "terms_accepted"));
+    const payload = Object.fromEntries(Object.entries(data).filter(([key]) => !["terms_accepted", "extra_ip_ranges", "extra_geofences"].includes(key)));
     const response = await fetch("/api/v1/companies", {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         ...payload,
         allowed_cidr: data.mode === "ip" ? data.allowed_cidr : null,
+        ip_ranges: data.mode === "ip" ? [{ cidr: data.allowed_cidr, label: "Primary network" }, ...data.extra_ip_ranges] : null,
+        geofences: data.mode === "location" ? [{ name: "Primary location", latitude: Number(data.latitude), longitude: Number(data.longitude), radius_meters: data.radius_meters }, ...data.extra_geofences.map((fence) => ({ ...fence, latitude: Number(fence.latitude), longitude: Number(fence.longitude) }))] : null,
         latitude: data.mode === "location" ? Number(data.latitude) : null,
         longitude: data.mode === "location" ? Number(data.longitude) : null,
         radius_meters: data.mode === "location" ? data.radius_meters : null,
@@ -235,12 +242,26 @@ export default function NewCompanyPage() {
           <label className="block">{t.cidr}<input dir="ltr" className={inputClass} value={data.allowed_cidr} onChange={(event) => update("allowed_cidr", event.target.value)} /></label>
           <button type="button" onClick={detectIp} className="rounded border px-4 py-2">{t.myIp}</button>
           {/^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(data.allowed_cidr) && <p role="note">{t.privateIpWarning}</p>}
+          {data.extra_ip_ranges.map((range, index) => <div key={index} className="grid gap-2 rounded border p-3 sm:grid-cols-[1fr_1fr_auto]">
+            <label>{t.rangeLabel}<input className={inputClass} value={range.label} onChange={(event) => update("extra_ip_ranges", data.extra_ip_ranges.map((item, position) => position === index ? { ...item, label: event.target.value } : item))} /></label>
+            <label>{t.cidr}<input dir="ltr" className={inputClass} value={range.cidr} onChange={(event) => update("extra_ip_ranges", data.extra_ip_ranges.map((item, position) => position === index ? { ...item, cidr: event.target.value } : item))} /></label>
+            <button type="button" onClick={() => update("extra_ip_ranges", data.extra_ip_ranges.filter((_, position) => position !== index))} className="rounded border px-3">{t.remove}</button>
+          </div>)}
+          <button type="button" disabled={data.extra_ip_ranges.length >= 9} onClick={() => update("extra_ip_ranges", [...data.extra_ip_ranges, { cidr: "", label: "" }])} className="rounded border px-3 py-2">{t.addRange}</button>
         </> : <div className="space-y-3">
           <label className="block">{t.latitude}<input dir="ltr" type="number" step="any" className={inputClass} value={data.latitude} onChange={(event) => update("latitude", event.target.value)} /></label>
           <label className="block">{t.longitude}<input dir="ltr" type="number" step="any" className={inputClass} value={data.longitude} onChange={(event) => update("longitude", event.target.value)} /></label>
           <label className="block">{t.radius}<input type="number" min="20" max="5000" className={inputClass} value={data.radius_meters} onChange={(event) => update("radius_meters", Number(event.target.value))} /></label>
           <button type="button" onClick={locate} className="rounded border px-4 py-2">{t.myLocation}</button>
           <LocationPickerMap latitude={data.latitude === "" ? null : Number(data.latitude)} longitude={data.longitude === "" ? null : Number(data.longitude)} radiusMeters={data.radius_meters} onPick={(latitude, longitude) => setData((current) => ({ ...current, latitude: String(latitude), longitude: String(longitude) }))} label={t.location} />
+          {data.extra_geofences.map((fence, index) => <div key={index} className="grid gap-2 rounded border p-3 sm:grid-cols-2">
+            <label>{t.branchName}<input className={inputClass} value={fence.name} onChange={(event) => update("extra_geofences", data.extra_geofences.map((item, position) => position === index ? { ...item, name: event.target.value } : item))} /></label>
+            <label>{t.radius}<input type="number" min="20" max="5000" className={inputClass} value={fence.radius_meters} onChange={(event) => update("extra_geofences", data.extra_geofences.map((item, position) => position === index ? { ...item, radius_meters: Number(event.target.value) } : item))} /></label>
+            <label>{t.latitude}<input dir="ltr" type="number" step="any" className={inputClass} value={fence.latitude} onChange={(event) => update("extra_geofences", data.extra_geofences.map((item, position) => position === index ? { ...item, latitude: event.target.value } : item))} /></label>
+            <label>{t.longitude}<input dir="ltr" type="number" step="any" className={inputClass} value={fence.longitude} onChange={(event) => update("extra_geofences", data.extra_geofences.map((item, position) => position === index ? { ...item, longitude: event.target.value } : item))} /></label>
+            <button type="button" onClick={() => update("extra_geofences", data.extra_geofences.filter((_, position) => position !== index))} className="rounded border px-3 py-2">{t.remove}</button>
+          </div>)}
+          <button type="button" disabled={data.extra_geofences.length >= 9} onClick={() => update("extra_geofences", [...data.extra_geofences, { name: "", latitude: "", longitude: "", radius_meters: 100 }])} className="rounded border px-3 py-2">{t.addBranch}</button>
         </div>}
       </>}
       {step === 4 && <>

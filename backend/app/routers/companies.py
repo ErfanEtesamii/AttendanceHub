@@ -25,7 +25,7 @@ from app.models import AttendancePolicy, AuditLog, BotConfiguration, Company, Co
 from app.platform_settings import setting_value
 from app.rate_limit import allow_request
 from app.mail import get_invitation_sender
-from app.schemas import AttendancePolicyTestInput, AttendancePolicyUpdateInput, BotConfigurationInput, BotRotateInput, CompanyCreateInput, CompanyDangerInput, CompanyUpdateInput, DraftCompanyInput, HolidayInput, InvitationAcceptInput, InvitationCreateInput, MembershipManagerInput, MembershipRoleUpdateInput, MembershipStatusInput, TransferOwnershipInput, WorkCalendarInput
+from app.schemas import AttendancePolicyTestInput, AttendancePolicyUpdateInput, BotConfigurationInput, BotRotateInput, CompanyCreateInput, CompanyDangerInput, CompanyUpdateInput, DraftCompanyInput, GeofenceInput, HolidayInput, InvitationAcceptInput, InvitationCreateInput, IpRangeInput, MembershipManagerInput, MembershipRoleUpdateInput, MembershipStatusInput, TransferOwnershipInput, WorkCalendarInput
 from app.security import new_refresh_token, token_digest, verify_password
 
 router = APIRouter(prefix="/api/v1/companies", tags=["companies"])
@@ -142,7 +142,9 @@ def company_review_status(slug: str, user: User = Depends(current_user), session
 def create_company(payload: CompanyCreateInput, user: User = Depends(current_user), session: Session = Depends(get_session), settings: Settings = Depends(get_settings)) -> dict[str, str]:
     if is_reserved_slug(payload.slug):
         raise HTTPException(status_code=422, detail="Reserved company slug")
-    normalized_cidr = validate_attendance_policy(payload.mode, payload.allowed_cidr, payload.latitude, payload.longitude, payload.radius_meters, payload.confirm_wide_range)
+    ranges, geofences = policy_entries(payload)
+    primary_range = ranges[0][0] if ranges else None
+    primary_fence = geofences[0] if geofences else None
     bot_username = None
     if payload.bot_mode == "dedicated":
         bot_username = telegram_get_me(payload.dedicated_token or "")
@@ -190,17 +192,17 @@ def create_company(payload: CompanyCreateInput, user: User = Depends(current_use
             AttendancePolicy(
                 company_id=company.id,
                 mode=payload.mode,
-                allowed_cidr=normalized_cidr,
-                latitude=str(payload.latitude) if payload.latitude is not None else None,
-                longitude=str(payload.longitude) if payload.longitude is not None else None,
-                radius_meters=payload.radius_meters,
+                allowed_cidr=primary_range,
+                latitude=str(primary_fence.latitude) if primary_fence else None,
+                longitude=str(primary_fence.longitude) if primary_fence else None,
+                radius_meters=primary_fence.radius_meters if primary_fence else None,
                 updated_by=user.id,
             )
         )
-        if payload.mode == "ip" and normalized_cidr:
-            session.add(PolicyIpRange(company_id=company.id, policy_id=company.id, cidr=normalized_cidr, label="Primary network"))
-        if payload.mode == "location" and payload.latitude is not None and payload.longitude is not None and payload.radius_meters is not None:
-            session.add(PolicyGeofence(company_id=company.id, policy_id=company.id, name="Primary location", latitude=payload.latitude, longitude=payload.longitude, radius_meters=payload.radius_meters))
+        for cidr, label in ranges:
+            session.add(PolicyIpRange(company_id=company.id, policy_id=company.id, cidr=cidr, label=label))
+        for fence in geofences:
+            session.add(PolicyGeofence(company_id=company.id, policy_id=company.id, name=fence.name, latitude=fence.latitude, longitude=fence.longitude, radius_meters=fence.radius_meters))
         shared_username = setting_value(session, "shared_bot_username", settings.shared_bot_username or "") or None
         session.add(
             BotConfiguration(
@@ -374,31 +376,46 @@ def validate_attendance_policy(mode: str, allowed_cidr: str | None, latitude: fl
     return None
 
 
+def policy_entries(payload: CompanyCreateInput | AttendancePolicyUpdateInput) -> tuple[list[tuple[str, str | None]], list[GeofenceInput]]:
+    if payload.mode == "ip":
+        source = payload.ip_ranges if payload.ip_ranges is not None else [IpRangeInput(cidr=payload.allowed_cidr or "", label="Primary network")]
+        ranges = [(validate_attendance_policy("ip", item.cidr, None, None, None, payload.confirm_wide_range), item.label) for item in source]
+        if len({cidr for cidr, _ in ranges}) != len(ranges):
+            raise HTTPException(status_code=422, detail="Duplicate IP range")
+        return [(cidr, label) for cidr, label in ranges if cidr is not None], []
+    if payload.geofences is not None:
+        return [], payload.geofences
+    validate_attendance_policy("location", None, payload.latitude, payload.longitude, payload.radius_meters)
+    return [], [GeofenceInput(name="Primary location", latitude=float(payload.latitude), longitude=float(payload.longitude), radius_meters=payload.radius_meters)]
+
+
 @router.get("/{slug}/attendance-policy")
-def get_attendance_policy(slug: str, user: User = Depends(current_user), session: Session = Depends(get_session)) -> dict[str, str | int | None]:
+def get_attendance_policy(slug: str, user: User = Depends(current_user), session: Session = Depends(get_session)) -> dict[str, object]:
     company = get_company_context(slug, user, session, "policy.read").company
     policy = session.get(AttendancePolicy, company.id)
     if policy is None: raise HTTPException(status_code=404, detail="Policy not found")
-    return {"mode": policy.mode, "allowed_cidr": policy.allowed_cidr, "latitude": policy.latitude, "longitude": policy.longitude, "radius_meters": policy.radius_meters}
+    ranges = session.scalars(select(PolicyIpRange).where(PolicyIpRange.company_id == company.id).order_by(PolicyIpRange.id)).all()
+    geofences = session.scalars(select(PolicyGeofence).where(PolicyGeofence.company_id == company.id).order_by(PolicyGeofence.id)).all()
+    return {"mode": policy.mode, "allowed_cidr": policy.allowed_cidr, "latitude": policy.latitude, "longitude": policy.longitude, "radius_meters": policy.radius_meters, "ip_ranges": [{"cidr": item.cidr, "label": item.label} for item in ranges], "geofences": [{"name": item.name, "latitude": item.latitude, "longitude": item.longitude, "radius_meters": item.radius_meters} for item in geofences]}
 
 
 @router.put("/{slug}/attendance-policy")
 def update_attendance_policy(slug: str, payload: AttendancePolicyUpdateInput, user: User = Depends(current_user), session: Session = Depends(get_session)) -> dict[str, str]:
     company = get_company_context(slug, user, session, "policy.edit").company
-    normalized_cidr = validate_attendance_policy(payload.mode, payload.allowed_cidr, payload.latitude, payload.longitude, payload.radius_meters, payload.confirm_wide_range)
+    ranges, geofences = policy_entries(payload)
     policy = session.get(AttendancePolicy, company.id)
     if policy is None: raise HTTPException(status_code=404, detail="Policy not found")
     policy.mode = payload.mode
-    policy.allowed_cidr = normalized_cidr
-    policy.latitude = str(payload.latitude) if payload.mode == "location" else None
-    policy.longitude = str(payload.longitude) if payload.mode == "location" else None
-    policy.radius_meters = payload.radius_meters if payload.mode == "location" else None
+    policy.allowed_cidr = ranges[0][0] if ranges else None
+    policy.latitude = str(geofences[0].latitude) if geofences else None
+    policy.longitude = str(geofences[0].longitude) if geofences else None
+    policy.radius_meters = geofences[0].radius_meters if geofences else None
     session.query(PolicyIpRange).filter(PolicyIpRange.company_id == company.id).delete()
     session.query(PolicyGeofence).filter(PolicyGeofence.company_id == company.id).delete()
-    if payload.mode == "ip" and normalized_cidr:
-        session.add(PolicyIpRange(company_id=company.id, policy_id=company.id, cidr=normalized_cidr, label="Primary network"))
-    if payload.mode == "location" and payload.latitude is not None and payload.longitude is not None and payload.radius_meters:
-        session.add(PolicyGeofence(company_id=company.id, policy_id=company.id, name="Primary location", latitude=payload.latitude, longitude=payload.longitude, radius_meters=payload.radius_meters))
+    for cidr, label in ranges:
+        session.add(PolicyIpRange(company_id=company.id, policy_id=company.id, cidr=cidr, label=label))
+    for fence in geofences:
+        session.add(PolicyGeofence(company_id=company.id, policy_id=company.id, name=fence.name, latitude=fence.latitude, longitude=fence.longitude, radius_meters=fence.radius_meters))
     policy.updated_by = user.id
     session.add(AuditLog(company_id=company.id, actor_id=user.id, action="attendance_policy.updated")); session.commit()
     return {"status": "saved", "mode": policy.mode}
