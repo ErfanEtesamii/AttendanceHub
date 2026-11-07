@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { z } from "zod";
+import LocationPickerMap from "../../../../components/location-picker-map";
 
 import fa from "../../../../messages/fa.json";
 import en from "../../../../messages/en.json";
@@ -239,6 +240,7 @@ export default function NewCompanyPage() {
           <label className="block">{t.longitude}<input dir="ltr" type="number" step="any" className={inputClass} value={data.longitude} onChange={(event) => update("longitude", event.target.value)} /></label>
           <label className="block">{t.radius}<input type="number" min="20" max="5000" className={inputClass} value={data.radius_meters} onChange={(event) => update("radius_meters", Number(event.target.value))} /></label>
           <button type="button" onClick={locate} className="rounded border px-4 py-2">{t.myLocation}</button>
+          <LocationPickerMap latitude={data.latitude === "" ? null : Number(data.latitude)} longitude={data.longitude === "" ? null : Number(data.longitude)} radiusMeters={data.radius_meters} onPick={(latitude, longitude) => setData((current) => ({ ...current, latitude: String(latitude), longitude: String(longitude) }))} label={t.location} />
         </div>}
       </>}
       {step === 4 && <>

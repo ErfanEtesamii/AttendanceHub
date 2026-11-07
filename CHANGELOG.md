@@ -27,6 +27,7 @@ All notable changes to this project are documented in this file.
 - Company settings with ownership transfer and confirmed suspension/deletion; system-seeded companies remain protected from ordinary owners.
 - Idempotent Faraz Honar seeding with calendar, pending verified-email owner invitation, and safe legacy slug migration.
 - Company logo upload with server-side size and magic-byte checks, private file serving, and a persistent Compose volume.
+- Leaflet location selection in the onboarding and policy screens, clearer privacy details, and pure advisory location-anomaly rules.
 
 ### Known gaps
 - The onboarding map and logo upload, comprehensive tenant and browser E2E tests, and production deployment validation are still pending.
