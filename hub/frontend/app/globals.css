@@ -1,0 +1,4 @@
+@import "tailwindcss";
+/* ظاهر کل برنامه از CSS موتور می‌آید (public/engine-ui/css، بارگذاری در layout.tsx با همان ترتیب موتور).
+   Tailwind فقط برای صفحه‌هایی است که هنوز به کامپوننت‌های موتور منتقل نشده‌اند. */
+.ltr { direction: ltr; unicode-bidi: isolate; display: inline-block; }

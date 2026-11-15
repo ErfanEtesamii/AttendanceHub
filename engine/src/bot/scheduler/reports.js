@@ -1,0 +1,111 @@
+const usersRepository = require('../../repositories/usersRepository');
+const attendanceRepository = require('../../repositories/attendanceRepository');
+const holidaysRepository = require('../../repositories/holidaysRepository');
+const leaveRepository = require('../../repositories/leaveRepository');
+const settingsRepository = require('../../repositories/settingsRepository');
+const { getCalendarDay } = require('../../engine/calendarService');
+const { summarizeRange, summarizeRecord } = require('../../engine/dayService');
+const { formatMinutes } = require('../../utils/workHours');
+const { todayDateString } = require('../../utils/serverTime');
+const { jalaliMonthRange } = require('../../utils/jalali');
+
+const { isAdmin } = require('../../utils/roles');
+// برچسب درست برای روزی که کارمند ورود ثبت نکرده: تعطیل رسمی / مرخصی تأییدشده / واقعاً غایب.
+// اول status رکورد placeholder (اگر Job صبحگاهی markNonWorkingDays آن را ساخته باشد) چک می‌شود؛
+// در غیر این صورت به‌صورت مستقل از تقویم/leaveRepository هم چک می‌کنیم تا حتی اگر آن
+// Job اجرا نشده باشد (یا مرخصی همان روز تأیید شده باشد)، گزارش باز هم اشتباه «غایب» نگوید.
+// S3-8b: «تعطیل رسمی» از getCalendarDay همان کارمند می‌آید (تعطیلی کامل برای همه یا دپارتمان او)، نه فقط تعطیلیِ سراسری.
+function absenceLabel(userId, dateStr, record, calendar) {
+  const status = record ? record.status : null;
+  if (status === 'holiday' || (calendar && calendar.kind === 'holiday')) return 'تعطیل رسمی';
+  if (status === 'leave' || leaveRepository.hasApprovedLeaveOnDate(userId, dateStr, 'leave')) {
+    return 'مرخصی تأییدشده';
+  }
+  return 'غایب / بدون ثبت ورود';
+}
+
+function daysAgoDateString(days) {
+  const d = new Date();
+  d.setDate(d.getDate() - days);
+  return d.toISOString().slice(0, 10);
+}
+
+function recipientsFor(manager) {
+  // مدیر دپارتمان فقط تیم خودش، ادمین همه را می‌بیند
+  const all = usersRepository.listUsers({ onlyActive: true });
+  return isAdmin(manager) ? all : all.filter((u) => u.manager_id === manager.id);
+}
+
+async function sendToManagersAndAdmins(bot, buildMessage) {
+  const recipients = usersRepository.listUsers({ onlyActive: true, includeOwner: true }).filter((u) => ['manager', 'admin', 'owner'].includes(u.role));
+
+  for (const recipient of recipients) {
+    if (!recipient.telegram_user_id) continue;
+    const team = recipientsFor(recipient);
+    const text = buildMessage(recipient, team);
+    if (!text) continue;
+    try {
+      await bot.sendMessage(recipient.telegram_user_id, text);
+    } catch (err) {
+      console.error('[bot][scheduler] خطا در ارسال گزارش:', err.message);
+    }
+  }
+}
+
+// S3-8b: Job هر روز اجرا می‌شود و برای «هر کارمند» از تقویم کاری تصمیم می‌گیرد: کارمندی که ورود ندارد و امروز برایش روز غیرکاریِ عادی است
+// (آخر هفته / روز غیرکاریِ شیفت) در گزارش نمی‌آید؛ اگر کسی همان روز ورود زده باشد مثل همیشه می‌آید. تعطیل رسمی (کامل/دپارتمانی) همچنان
+// «تعطیل رسمی» می‌نویسد. اگر هیچ کارمندی برای گزارش نماند (مثلاً جمعه) پیامی ارسال نمی‌شود.
+async function sendDailyReport(bot) {
+  const today = todayDateString();
+  const settings = settingsRepository.getAll();
+  const holidays = holidaysRepository.listByDate(today);
+  await sendToManagersAndAdmins(bot, (recipient, team) => {
+    const body = [];
+    for (const member of team) {
+      const record = attendanceRepository.findTodayRecord(member.id);
+      if (!record || !record.check_in_time) {
+        // holiday: null ⇒ فقط آخر هفته/روز کاریِ شیفت، بدون اثر تعطیلی (تعطیلی که روی جمعه می‌افتد هم «روز غیرکاری» است)
+        if (!getCalendarDay(member, today, { settings, holiday: null }).isWorkingDay) continue;
+        const calendar = getCalendarDay(member, today, { settings, holidays });
+        body.push(`• ${member.full_name}: ${absenceLabel(member.id, today, record, calendar)}`);
+        continue;
+      }
+      const summary = summarizeRecord(record);
+      const statusLabel = record.check_out_time ? 'خروج ثبت شده' : 'هنوز حاضر / خروج ثبت نشده';
+      body.push(`• ${member.full_name}: ${statusLabel} — ${formatMinutes(summary.effectiveMinutes)}`);
+    }
+    if (body.length === 0) return null;
+    return [`📅 گزارش پایان روز — ${today}`, '', ...body].join('\n');
+  });
+}
+
+async function sendWeeklyReport(bot) {
+  const today = todayDateString();
+  const from = daysAgoDateString(6);
+  await sendToManagersAndAdmins(bot, (recipient, team) => {
+    if (team.length === 0) return null;
+    const lines = ['📈 گزارش هفتگی', ''];
+    for (const member of team) {
+      const records = attendanceRepository.listByUserAndRange(member.id, from, today);
+      const summary = summarizeRange(records);
+      lines.push(`• ${member.full_name}: ${formatMinutes(summary.totalEffective)} | تأخیر: ${summary.lateCount}`);
+    }
+    return lines.join('\n');
+  });
+}
+
+async function sendMonthlyReport(bot) {
+  const range = jalaliMonthRange({ previous: true });
+  await sendToManagersAndAdmins(bot, (recipient, team) => {
+    if (team.length === 0) return null;
+    const lines = [`🗓 گزارش ماهانه — ${range.label}`, ''];
+    for (const member of team) {
+      const records = attendanceRepository.listByUserAndRange(member.id, range.from, range.to);
+      const summary = summarizeRange(records);
+      lines.push(`• ${member.full_name}: ${formatMinutes(summary.totalEffective)} | تأخیر: ${summary.lateCount}`);
+    }
+    return lines.join('\n');
+  });
+}
+
+module.exports = { sendDailyReport, sendWeeklyReport, sendMonthlyReport };

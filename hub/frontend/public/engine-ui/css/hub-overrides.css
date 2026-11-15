@@ -1,0 +1,4 @@
+/* فقط تفاوت‌های ناگزیر Hub (لینک Next به‌جای button). هیچ رنگ/اندازه‌ی تازه‌ای تعریف نمی‌شود. */
+a.nav-item, a.search-item, a.btn, a.chip, a.card { text-decoration: none; }
+a.search-item { display: flex; align-items: center; gap: 8px; color: var(--text); }
+.page > h1:first-child { margin-top: 0; }

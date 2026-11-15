@@ -1,0 +1,63 @@
+# اجرای محلی کامل: PostgreSQL + بک‌اند Hub + فرانت Hub (+ موتور حضور با پروفایل engine).
+# مستقیم اجرا نکنید؛ از install.sh / install.ps1 استفاده کنید (رازها را در .env.local می‌سازد).
+name: attendhub
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: attendhub
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run install.sh first}
+      POSTGRES_DB: attendhub
+    volumes: [postgres_data:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U attendhub -d attendhub"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  backend:
+    build: ./hub/backend
+    env_file: .env.local
+    environment:
+      DATABASE_URL: postgresql+psycopg://attendhub:${POSTGRES_PASSWORD}@postgres:5432/attendhub
+    depends_on:
+      postgres: {condition: service_healthy}
+    volumes: [logos_data:/app/uploads/logos]
+    ports: ["${BACKEND_PORT:-8000}:8000"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 15s
+    command: sh -c "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000"
+
+  frontend:
+    build: ./hub/frontend
+    environment:
+      BACKEND_INTERNAL_URL: http://backend:8000
+    depends_on:
+      backend: {condition: service_healthy}
+    ports: ["${FRONTEND_PORT:-3000}:3000"]
+
+  engine:
+    profiles: ["engine"]
+    build: ./engine
+    env_file: .env.local
+    environment:
+      MULTI_TENANT: "true"
+      PORT: "3100"
+      INTERNAL_API_SECRET: ${INTERNAL_API_SECRET:-}
+      SSO_SECRET: ${SSO_SECRET:-}
+      ENGINE_ENCRYPTION_KEY: ${ENGINE_ENCRYPTION_KEY:-}
+      ADMIN_SESSION_SECRET: ${ADMIN_SESSION_SECRET:-}
+      SHARED_WEBHOOK_SECRET: ${SHARED_WEBHOOK_SECRET:-}
+      TELEGRAM_BOT_TOKEN: ${SHARED_BOT_TOKEN:-}
+      PUBLIC_BASE_URL: http://localhost:3100
+    volumes: [engine_data:/app/data]
+    ports: ["3100:3100"]
+
+volumes:
+  postgres_data:
+  logos_data:
+  engine_data:

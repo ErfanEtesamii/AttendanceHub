@@ -1,0 +1,424 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<meta name="theme-color" content="#f4f3fb" />
+<meta name="default-theme" content="light" />
+<script src="/js/theme.js"></script>
+<title>حضور و غیاب فرازهنر</title>
+<link rel="stylesheet" href="/admin/css/datepicker.css" />
+<link rel="stylesheet" href="/css/tokens.css" />
+<link rel="stylesheet" href="/css/style.css" />
+<link rel="stylesheet" href="/css/planner.css" />
+<link rel="stylesheet" href="/css/reveal.css" />
+<link rel="stylesheet" href="/css/collapse.css" />
+<link rel="stylesheet" href="/css/polish.css" />
+<script src="/js/telegram-web-app.js"></script>
+<script src="/js/telegramIntegration.js"></script>
+<script src="/js/celebrate.js"></script>
+</head>
+<body>
+  <div id="offline-bar" class="offline-bar hidden" role="status">اتصال قطع است؛ ثبت تردد تا بازگشت اینترنت موقتاً غیرفعال است.</div>
+  <div id="appearance-sheet" class="sheet-backdrop hidden"><div class="sheet" role="dialog" aria-modal="true" aria-labelledby="appearance-title" tabindex="-1"><div class="sheet-handle"></div><h2 class="sheet-title" id="appearance-title">ظاهر</h2><div class="appearance-options"><label>تم <select id="appearance-theme"><option value="auto">خودکار</option><option value="light">روشن</option><option value="dark">تیره</option></select></label><label>اندازه متن <select id="appearance-text"><option value="normal">معمولی</option><option value="small">کوچک</option><option value="large">بزرگ</option></select></label><label><input type="checkbox" id="appearance-contrast"> کنتراست بالا</label></div><button type="button" class="sheet-cancel" id="appearance-close">بستن</button></div></div>
+
+  <div id="app-error" class="screen hidden" aria-live="assertive"></div>
+
+  <div id="not-registered" class="screen hidden">
+    <div class="card center-card">
+      <h2>عدم ثبت در سیستم</h2>
+      <p>شما هنوز در سیستم حضور و غیاب ثبت نشده‌اید.</p>
+      <p>این عدد را برای ادمین ارسال کنید تا شما را ثبت کند:</p>
+      <div class="tg-id-box mono" id="tg-id-box">-</div>
+      <p class="not-registered-help">شناسه را کپی کنید و برای ادمین سامانه بفرستید.</p>
+      <button type="button" class="btn primary" id="copy-tg-id">کپی شناسه</button>
+    </div>
+  </div>
+
+  <!-- خارج از شبکه و بدون دورکاری (R4): بعد از «خروج» در دیالوگ دورکاری؛ در مرورگر معمولی که tg.close() ندارد هم همین دیده می‌شود -->
+  <div id="out-of-network" class="screen hidden" role="status">
+    <div class="card center-card">
+      <h2>خارج از شبکه شرکت</h2>
+      <p>برای ثبت تردد باید داخل شبکه شرکت باشید.</p>
+    </div>
+  </div>
+
+  <div id="app" class="hidden">
+    <header class="app-header">
+      <div class="brand">
+        <div class="brand-logo">
+          <svg class="icon icon-lg" aria-hidden="true"><use href="/icons.svg#i-clock"/></svg>
+        </div>
+        <div class="brand-text">
+          <div class="app-title">حضور و غیاب فرازهنر</div>
+          <div class="app-subtitle" id="user-name">—</div>
+        </div>
+      </div>
+      <div class="header-date" id="header-date"></div>
+      <button class="theme-btn" type="button" data-theme-toggle aria-label="تغییر تم" title="تغییر تم">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
+      </button>
+    </header>
+    <div id="sticky-status" class="sticky-status hidden" aria-hidden="true"></div>
+    <div id="seasonal-banner" class="seasonal-banner hidden" role="status"><span id="seasonal-text"></span><button type="button" id="seasonal-close" aria-label="بستن">×</button></div>
+
+    <main id="views">
+
+      <!-- بنر ثابت و غیرقابل‌بستن دورکاری (R4): فقط وقتی #app کلاس remote-mode دارد دیده می‌شود -->
+      <div class="card remote-banner" id="remote-banner" role="note">
+        <p>این ساعت‌ها تا زمانی که سرپرست بررسی و لحاظ نکند، تأیید نمی‌شوند و در گزارش و حقوق شما حساب نخواهند شد.</p>
+      </div>
+
+      <!-- صفحه اصلی: وضعیت امروز -->
+      <section id="view-today" class="view">
+        <div id="today-skeleton" class="hidden"></div>
+        <div class="card status-card" id="today-status-card">
+          <div class="status-pill" id="status-pill"><i class="dot"></i><span id="status-label">در حال بارگذاری…</span></div>
+          <div class="progress-ring" id="today-progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-label="پیشرفت ساعت مفید امروز: صفر درصد">
+            <svg viewBox="0 0 120 120" aria-hidden="true">
+              <defs>
+                <linearGradient id="ring-grad-default" x1="0" y1="0" x2="1" y2="1"><stop offset="0" class="gs gs-brand"/><stop offset="1" class="gs gs-teal"/></linearGradient>
+                <linearGradient id="ring-grad-active" x1="0" y1="0" x2="1" y2="1"><stop offset="0" class="gs gs-green"/><stop offset="1" class="gs gs-teal"/></linearGradient>
+                <linearGradient id="ring-grad-break" x1="0" y1="0" x2="1" y2="1"><stop offset="0" class="gs gs-orange"/><stop offset="1" class="gs gs-yellow"/></linearGradient>
+                <linearGradient id="ring-grad-mission" x1="0" y1="0" x2="1" y2="1"><stop offset="0" class="gs gs-purple"/><stop offset="1" class="gs gs-blue"/></linearGradient>
+                <linearGradient id="ring-grad-remote" x1="0" y1="0" x2="1" y2="1"><stop offset="0" class="gs gs-blue"/><stop offset="1" class="gs gs-teal"/></linearGradient>
+              </defs>
+              <circle class="progress-ring-track" cx="60" cy="60" r="52" pathLength="100"></circle>
+              <circle class="progress-bar" id="progress-bar" cx="60" cy="60" r="52" pathLength="100"></circle>
+            </svg>
+            <div class="progress-ring-content">
+              <div class="timer" id="timer">--:--:--</div>
+              <div class="today-summary" id="today-summary"></div>
+            </div>
+          </div>
+          <div class="break-note hidden" id="break-note" role="status" aria-live="polite"></div>
+          <div class="progress-legend"><span id="progress-text">0% از 8 ساعت</span><span>هدف روزانه</span></div>
+        </div>
+
+        <div class="actions" id="today-actions"></div>
+
+        <section class="card earnings-card hidden" id="earnings-card" aria-labelledby="earnings-title">
+          <div class="earnings-body">
+            <div class="earnings-heading">
+              <h3 id="earnings-title"><svg class="earnings-bolt" viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2L4 14h6l-1 8 9-12h-6z"/></svg><svg class="icon earnings-wallet" aria-hidden="true"><use href="/icons.svg#i-wallet"/></svg>حقوق این ماه</h3>
+              <span class="earnings-live hidden" id="earnings-live" aria-hidden="true"><i></i>زنده</span>
+            </div>
+            <p class="earnings-intro" id="earnings-intro"></p>
+            <p class="earnings-amount" id="earnings-amount-row"><span id="earnings-amount">0</span><small>تومان</small></p>
+            <div class="earnings-foot">
+              <span class="earnings-useful" id="earnings-useful"></span>
+              <details id="earnings-help" class="ux-collapse" data-ux-collapse="earnings-help"><summary aria-label="راهنمای محاسبه"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><path d="M12 8h.01"/></svg></summary><span class="earnings-note">تخمینی؛ حقوق نهایی بر اساس تایید حسابداری است</span></details>
+            </div>
+          </div>
+          <p class="earnings-excluded hidden" id="earnings-excluded"></p>
+        </section>
+
+        <section class="card missing-checkout-card hidden" id="missing-checkout-card" aria-live="polite"></section>
+
+        <div class="card action-feedback hidden" id="action-feedback" role="status" aria-live="polite">
+          <span class="action-feedback-check" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span>
+          <span id="action-feedback-text"></span>
+        </div>
+
+        <div class="card work-hours-card hidden" id="work-hours-card" aria-live="polite"></div>
+
+        <div class="card urgent-card hidden" id="urgent-card" role="region" aria-labelledby="urgent-card-title"></div>
+
+        <div class="card plan-gate-banner hidden" id="plan-gate-banner" role="alert"></div>
+        <div class="card plan-gate-banner report-banner hidden" id="report-banner" role="status"></div>
+
+        <div class="card late-limit-card hidden" id="late-limit-card" aria-live="polite"></div>
+
+        <div class="card today-times" id="today-times-card">
+          <div class="time-stat">
+            <span class="time-stat-label"><i class="icon-chip icon-chip-green"><svg viewBox="0 0 24 24"><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4M10 17l5-5-5-5M15 12H3"/></svg></i>ورود</span>
+            <span class="row-value" id="ti-checkin">—</span>
+          </div>
+          <div class="time-stat">
+            <span class="time-stat-label"><i class="icon-chip icon-chip-orange"><svg viewBox="0 0 24 24"><path d="M18 8h1a4 4 0 0 1 0 8h-1M2 8h16v9a4 4 0 0 1-4 4H6a4 4 0 0 1-4-4V8zM6 1v3M10 1v3M14 1v3"/></svg></i>استراحت</span>
+            <span class="row-value" id="ti-breaks">—</span>
+          </div>
+          <div class="time-stat">
+            <span class="time-stat-label"><i class="icon-chip icon-chip-red"><svg viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/></svg></i>خروج</span>
+            <span class="row-value" id="ti-checkout">—</span>
+          </div>
+          <div class="segment-count hidden" id="ti-segments"></div>
+        </div>
+      </section>
+
+      <!-- تاریخچه -->
+      <section id="view-history" class="view hidden">
+        <h3 class="view-title">تاریخچه (۳۰ روز اخیر)</h3>
+        <div id="history-list" class="history-calendar"></div>
+        <div id="history-detail" class="card history-detail hidden" aria-live="polite"></div>
+      </section>
+
+      <!-- گزارش شخصی -->
+      <section id="view-report" class="view hidden">
+        <h3 class="view-title">گزارش عملکرد</h3>
+        <div class="tabs-inline">
+          <button class="tab-btn active" data-period="week">هفته جاری</button>
+          <button class="tab-btn" data-period="month">ماه جاری</button>
+        </div>
+        <div class="card" id="report-card"></div>
+      </section>
+
+      <!-- مرخصی / مأموریت -->
+      <section id="view-leave" class="view hidden">
+        <h3 class="view-title">درخواست مرخصی / مأموریت</h3>
+        <form id="leave-form" class="card form">
+          <label>نوع
+            <select name="leaveType">
+              <option value="leave">مرخصی</option>
+              <option value="mission">مأموریت</option>
+            </select>
+          </label>
+          <div class="form-msg" id="leave-balance"></div>
+          <label id="leave-unit-row" hidden>واحد
+            <select name="unit">
+              <option value="day">روزانه</option>
+              <option value="half_day">نیم‌روز</option>
+              <option value="hour">ساعتی</option>
+            </select>
+          </label>
+          <label id="leave-start-row">از تاریخ
+            <input type="date" name="startDate" required />
+          </label>
+          <label id="leave-end-row">تا تاریخ
+            <input type="date" name="endDate" required />
+          </label>
+          <label id="leave-part-row" hidden>بخش روز
+            <select name="halfDayPart">
+              <option value="morning">صبح</option>
+              <option value="afternoon">عصر</option>
+            </select>
+          </label>
+          <label id="leave-starttime-row" hidden>از ساعت
+            <input type="time" name="startTime" />
+          </label>
+          <label id="leave-endtime-row" hidden>تا ساعت
+            <input type="time" name="endTime" />
+          </label>
+          <label>توضیح
+            <textarea name="reason" rows="2" placeholder="اختیاری"></textarea>
+          </label>
+          <button type="submit" class="btn primary">ارسال درخواست</button>
+          <div class="form-msg" id="leave-msg"></div>
+        </form>
+
+        <h3 class="view-title">درخواست‌های من</h3>
+        <div id="leave-list" class="list"></div>
+      </section>
+
+      <!-- ماموریت (C2): با کاشی «ماموریت» در صفحه‌ی امروز باز می‌شود -->
+      <section id="view-mission" class="view hidden">
+        <div class="view-head"><h3 class="view-title">ثبت ماموریت</h3><button type="button" class="btn secondary" id="mission-back">بازگشت</button></div>
+        <div id="mission-now" class="card form">
+          <div class="mission-note" id="mission-now-text">ماموریتِ فوریِ همین حالا: شروع از اکنون تا پایان شیفت (یا تا زمانی که «پایان ماموریت» را بزنید).</div>
+          <button type="button" class="btn primary" id="mission-now-start">شروع ماموریت الان</button>
+          <button type="button" class="btn secondary" id="mission-now-end" hidden>پایان ماموریت</button>
+        </div>
+        <form id="mission-form" class="card form" novalidate>
+          <label>مدت
+            <select name="unit">
+              <option value="day">تمام‌روز</option>
+              <option value="half_day">نیم‌روز</option>
+              <option value="hour">ساعتی</option>
+            </select>
+          </label>
+          <label id="mission-start-row">از تاریخ
+            <input type="date" name="startDate" required />
+          </label>
+          <label id="mission-end-row">تا تاریخ
+            <input type="date" name="endDate" required />
+          </label>
+          <label id="mission-part-row" hidden>بخش روز
+            <select name="halfDayPart">
+              <option value="morning">صبح</option>
+              <option value="afternoon">عصر</option>
+            </select>
+          </label>
+          <label id="mission-starttime-row" hidden>از ساعت
+            <input type="time" name="startTime" />
+          </label>
+          <label id="mission-endtime-row" hidden>تا ساعت
+            <input type="time" name="endTime" />
+          </label>
+          <div class="form-msg warn" id="mission-warning" role="status" hidden></div>
+          <label>علت ماموریت (۵ تا ۳۰۰ نویسه)
+            <textarea name="reason" rows="3" maxlength="300" required></textarea>
+          </label>
+          <label>مقصد (اختیاری)
+            <input type="text" name="destination" maxlength="100" />
+          </label>
+          <label>پیوست (اختیاری؛ تصویر یا PDF)
+            <input type="file" name="attachment" accept="image/jpeg,image/png,application/pdf" />
+          </label>
+          <button type="submit" class="btn primary">ارسال درخواست ماموریت</button>
+          <div class="form-msg" id="mission-msg" role="status"></div>
+        </form>
+
+        <h3 class="view-title">ماموریت‌های من</h3>
+        <div id="mission-list" class="list"></div>
+      </section>
+
+      <!-- پروفایل -->
+      <!-- برنامه‌ی هفتگی (D4): ویزارد؛ با کاشی «برنامه‌ی هفتگی» یا ?view=plan باز می‌شود -->
+      <section id="view-plan" class="view hidden">
+        <div class="view-head"><h3 class="view-title" id="plan-title">برنامه‌ی هفتگی</h3><button type="button" class="btn secondary" id="plan-back">بازگشت</button></div>
+        <div id="plan-weeks" class="pl-seg"></div>
+        <div id="plan-body" class="plan-body"></div>
+      </section>
+
+      <!-- «امروزِ من» (فاز ۱۵ D1): دو لیست در انتظار / انجام‌شده با تیک مستقیم -->
+      <section id="view-myday" class="view hidden" aria-labelledby="myday-title">
+        <div class="view-head"><h3 class="view-title" id="myday-title" tabindex="-1">امروزِ من</h3><button type="button" class="btn secondary" id="myday-back">بازگشت</button></div>
+        <div id="myday-body" class="plan-body"></div>
+      </section>
+
+      <!-- گزارش روزانه‌ی تسک‌ها (D7): ویزارد یک‌سؤال‌یک‌صفحه؛ از گیت خروج یا بنر «تکمیل گزارش» باز می‌شود -->
+      <section id="view-dreport" class="view hidden" aria-labelledby="dreport-title">
+        <div class="view-head"><h3 class="view-title" id="dreport-title">گزارش تسک‌های امروز</h3><button type="button" class="btn secondary" id="dreport-back">بازگشت</button></div>
+        <div id="dreport-body" class="plan-body"></div>
+      </section>
+
+      <section id="view-profile" class="view hidden">
+        <div class="card profile-card pf-hero">
+          <div class="pf-cover" aria-hidden="true"></div>
+          <div class="avatar pf-avatar" id="pf-avatar">؟</div>
+          <div class="profile-name" id="pf-name-big">—</div>
+          <div class="pf-chips">
+            <span class="pf-chip" id="pf-role-chip">—</span>
+            <span class="pf-chip pf-chip-soft" id="pf-dept-chip">—</span>
+          </div>
+        </div>
+        <div class="card pf-info">
+          <div class="row pf-row"><span class="row-label"><i class="pf-ico is-blue"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg></i>نام</span><span class="row-value" id="pf-name">—</span></div>
+          <div class="row pf-row"><span class="row-label"><i class="pf-ico is-purple"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9h16M4 15h16M10 3 8 21M16 3l-2 18"/></svg></i>کد پرسنلی</span><span class="row-value" id="pf-code">—</span></div>
+          <div class="row pf-row"><span class="row-label"><i class="pf-ico is-teal"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 21h18M5 21V7l7-4 7 4v14M9 9h1M14 9h1M9 13h1M14 13h1M9 17h1M14 17h1"/></svg></i>دپارتمان</span><span class="row-value" id="pf-dept">—</span></div>
+          <div class="row pf-row"><span class="row-label"><i class="pf-ico is-amber"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 4 6v6c0 5 3.4 8.5 8 9 4.6-.5 8-4 8-9V6z"/><path d="m9 12 2 2 4-4"/></svg></i>نقش</span><span class="row-value" id="pf-role">—</span></div>
+        </div>
+
+        <h3 class="view-title">اعتراض به یک رکورد</h3>
+        <form id="dispute-form" class="card form">
+          <label>توضیح اعتراض / مغایرت
+            <textarea name="message" rows="3" placeholder="مثلاً: دیروز به‌خاطر قطعی اینترنت نتوانستم خروج ثبت کنم." required></textarea>
+          </label>
+          <button type="submit" class="btn secondary">ارسال به ادمین</button>
+          <div class="form-msg" id="dispute-msg"></div>
+        </form>
+
+        <!-- اعتراض‌های من (D5): فهرست با وضعیت و نشان پیام خوانده‌نشده؛ با لمس هر مورد صفحه‌ی گفت‌وگو باز می‌شود -->
+        <h3 class="view-title" id="dispute-list-title">اعتراض‌های من</h3>
+        <div id="dispute-list" class="list" role="group" aria-labelledby="dispute-list-title"></div>
+      </section>
+
+      <!-- گفت‌وگوی اعتراض (D5): حباب‌های کارمند/ادمین، فیلد نوشتن، «ادامه‌ی اعتراض» و «خاتمه» -->
+      <section id="view-dispute" class="view hidden" aria-labelledby="dispute-title">
+        <div class="view-head"><h3 class="view-title" id="dispute-title" tabindex="-1">گفت‌وگوی اعتراض</h3><button type="button" class="btn secondary" id="dispute-back">بازگشت</button></div>
+        <div id="dispute-thread" class="dispute-thread"></div>
+      </section>
+
+      <!-- دورکاری (R4، فاز ۱۴): فقط وقتی سرور remoteAllowed بدهد و کاربر دیالوگ را «تأیید» کند باز می‌شود -->
+      <section id="view-remote" class="view hidden" aria-labelledby="remote-title">
+        <h3 class="view-title" id="remote-title" tabindex="-1">ثبت دورکاری</h3>
+        <div class="card status-card" id="remote-status-card">
+          <div class="status-pill" id="remote-status-pill"><i class="dot"></i><span id="remote-status-label">در حال بارگذاری…</span></div>
+          <div class="timer" id="remote-timer">--:--:--</div>
+          <div class="today-summary" id="remote-summary"></div>
+        </div>
+        <div class="actions" id="remote-actions"></div>
+        <h3 class="view-title" id="remote-list-title">ثبت‌های امروز</h3>
+        <div id="remote-list" class="list" role="group" aria-labelledby="remote-list-title"></div>
+      </section>
+
+      <section id="view-remote-history" class="view hidden" aria-labelledby="remote-history-title">
+        <h3 class="view-title" id="remote-history-title" tabindex="-1">تاریخچه دورکاری (۳۰ روز اخیر)</h3>
+        <div id="remote-history-list" class="list"></div>
+      </section>
+
+    </main>
+
+    <nav class="bottom-nav">
+      <button class="nav-btn active" data-view="today">
+        <svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+        <span>امروز</span>
+      </button>
+      <button class="nav-btn" data-view="history">
+        <svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5M12 7v5l3 2"/></svg>
+        <span>تاریخچه</span>
+      </button>
+      <button class="nav-btn" data-view="report">
+        <svg viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-8M22 20H2"/></svg>
+        <span>گزارش</span>
+      </button>
+      <button class="nav-btn" data-view="leave">
+        <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="17" rx="3"/><path d="M8 2v4M16 2v4M3 10h18"/></svg>
+        <span>مرخصی</span>
+      </button>
+      <button class="nav-btn" data-view="profile">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg>
+        <span>پروفایل</span>
+      </button>
+      <!-- فقط در حالت دورکاری دیده می‌شوند (CSS: #app.remote-mode)؛ بقیه‌ی آیتم‌ها در آن حالت پنهان‌اند -->
+      <button class="nav-btn" data-view="remote" data-scope="remote">
+        <svg viewBox="0 0 24 24"><path d="M3 11l9-8 9 8M5 10v10h14V10M10 20v-6h4v6"/></svg>
+        <span>ثبت دورکاری</span>
+      </button>
+      <button class="nav-btn" data-view="remote-history" data-scope="remote">
+        <svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5M12 7v5l3 2"/></svg>
+        <span>تاریخچه دورکاری</span>
+      </button>
+    </nav>
+  </div>
+
+  <!-- bottom-sheet انتخاب نوع استراحت (A1) -->
+  <div id="break-sheet" class="sheet-backdrop hidden">
+    <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="break-sheet-title" tabindex="-1">
+      <div class="sheet-handle" aria-hidden="true"></div>
+      <h2 id="break-sheet-title" class="sheet-title">ثبت استراحت</h2>
+      <div class="sheet-options" role="radiogroup" aria-labelledby="break-sheet-title">
+        <button type="button" class="sheet-option" role="radio" data-break-kind="lunch" data-break-type="lunch">
+          <span class="sheet-emoji sheet-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M7 3v8"/><path d="M4 3v5a3 3 0 0 0 6 0V3"/><path d="M7 11v10"/><path d="M17 3c-2 1.5-3 4-3 7h6V3z"/><path d="M17 10v11"/></svg></span>
+          <span class="sheet-option-text"><span class="sheet-option-title">ناهار</span><span class="sheet-option-sub">ناهار روی ساعت کاری اثر ثابت دارد</span></span>
+        </button>
+        <button type="button" class="sheet-option" role="radio" data-break-kind="prayer" data-break-type="short_break">
+          <span class="sheet-emoji sheet-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3a4 4 0 0 0-4 4v1h8V7a4 4 0 0 0-4-4z"/><path d="M5 21V12h14v9"/><path d="M10 21v-4a2 2 0 0 1 4 0v4"/><path d="M3 21h18"/></svg></span>
+          <span class="sheet-option-text"><span class="sheet-option-title">نماز</span></span>
+        </button>
+        <button type="button" class="sheet-option" role="radio" data-break-kind="short" data-break-type="short_break">
+          <span class="sheet-emoji sheet-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 8h11v6a5 5 0 0 1-5 5H10a5 5 0 0 1-5-5z"/><path d="M16 9h2a2 2 0 0 1 0 5h-2"/><path d="M8 3v2"/><path d="M12 3v2"/></svg></span>
+          <span class="sheet-option-text"><span class="sheet-option-title">استراحت کوتاه</span></span>
+        </button>
+      </div>
+      <button type="button" class="sheet-cancel" id="break-sheet-cancel">انصراف</button>
+    </div>
+  </div>
+
+  <!-- شیت «جزئیات تسک» (فاز ۱۵ C3): الگوی break-sheet؛ محتوا با JS ساخته می‌شود -->
+  <div id="pl-sheet" class="sheet-backdrop pl-sheet-backdrop hidden">
+    <div id="pl-sheet-box" class="sheet pl-sheet" role="dialog" aria-modal="true" aria-labelledby="pl-sheet-title" tabindex="-1">
+      <div class="sheet-handle" aria-hidden="true"></div>
+      <div id="pl-sheet-body"></div>
+    </div>
+  </div>
+
+  <!-- نوار «واگرد» چند‌ثانیه‌ای بعد از انتقال تسک (D2) -->
+  <div id="pl-undo" class="pl-undo-bar pl-undo-float hidden" role="status" aria-live="polite"></div>
+
+  <div id="toast" class="toast hidden" role="status" aria-live="polite" aria-atomic="true"></div>
+  <button id="ux-back-to-top" class="ux-back-to-top" type="button" aria-label="بازگشت به بالای صفحه" hidden>بازگشت به بالا</button>
+
+  <!-- تاریخ شمسی (S3-11d): همان jalali.js/datepicker.js پنل؛ یک منبع واحد تا تاریخ Mini App و پنل هیچ‌وقت اختلاف نداشته باشند -->
+  <script src="/admin/js/jalali.js"></script>
+  <script src="/admin/js/datepicker.js"></script>
+  <script src="/js/safeHtml.js"></script>
+  <script src="/js/states.js"></script>
+  <script src="/js/dailyReport.js"></script>
+  <script src="/js/planner.js"></script>
+  <script src="/js/location.js"></script>
+  <script src="/js/app.js"></script>
+  <script src="/js/reveal.js"></script>
+  <script src="/js/collapse.js"></script>
+</body>
+</html>

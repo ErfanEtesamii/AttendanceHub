@@ -1,0 +1,13 @@
+/* ---------- ۳) سرتیتر صفحه ---------- */
+.view-header h2 {
+  background: linear-gradient(100deg, var(--brand), color-mix(in srgb, var(--accent-2) 70%, var(--brand)));
+  -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent; color: transparent;
+}
+.view-header .sub {
+  display: inline-block; padding: 4px 12px; border-radius: 999px;
+  background: color-mix(in srgb, var(--brand) 11%, transparent);
+  border: 1px solid color-mix(in srgb, var(--brand) 16%, transparent);
+}
+
+/* عنوان گرادیانی (background-clip:text) ایموجی را یک لکه‌ی تک‌رنگ می‌کرد؛ ایموجی از برش گرادیان بیرون می‌آید تا رنگی دیده شود */
+.view-header h2 .hello-emoji { display: inline-block; -webkit-text-fill-color: initial; color: initial; background: none; -webkit-background-clip: border-box; background-clip: border-box; font-family: "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif; }

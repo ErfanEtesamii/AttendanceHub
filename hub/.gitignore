@@ -1,0 +1,15 @@
+.env
+.env.*
+!.env.example
+node_modules/
+.next/
+__pycache__/
+.pytest_cache/
+*.py[cod]
+*.tsbuildinfo
+coverage/
+dist/
+htmlcov/
+backend/.venv/
+backend/uploads/
+backend/.local-pg-test/

@@ -1,0 +1,42 @@
+/* ---------- ۰) زمینه: تصویر اسلیمی تمام‌صفحه (۱۶۷۲×۹۴۱) برای هر تم ----------
+   fixed: با اسکرول ثابت می‌ماند؛ cover: روی هر نسبت صفحه پر می‌شود و کشیده نمی‌شود.
+   رنگ --bg زیر تصویر می‌ماند تا قبل از لود شدن تصویر فلش سفید/سیاه نباشد. */
+:root,
+:root[data-theme="dark"] { --admin-bg-image: url('/images/admin-bg-dark.webp'); }
+:root[data-theme="light"] { --admin-bg-image: url('/images/admin-bg-light.webp'); }
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme]) { --admin-bg-image: url('/images/admin-bg-light.webp'); }
+}
+body {
+  background-color: var(--bg);
+  background-image: var(--admin-bg-image);
+  background-size: cover;
+  background-position: left top;
+  background-repeat: no-repeat;
+  background-attachment: fixed;
+}
+/* موبایل (زیر ۹۰۰px = نقطهٔ شکست پنل): دو گوشهٔ اسلیمی (بالا و پایین).
+   تصویرها از قبل با کانال آلفا ساخته شده‌اند (لبه‌ها محو) و mask/ترکیب CSS ندارند تا در کروم موبایل
+   گاهی رسم نشدن لایه پیش نیاید. background-attachment:fixed در iOS کار نمی‌کند، پس لایه‌ها fixed هستند.
+   --bg-m-scale: عرض هر گوشه (کوچک‌تر = طرح ریزتر). ارتفاع = عرض × ۱٫۱۱۲ (نسبت ۹۳۵/۸۴۱). */
+:root,
+:root[data-theme="dark"] { --bg-m-top: url('/images/admin-bg-dark-m-top.webp'); --bg-m-bottom: url('/images/admin-bg-dark-m-bottom.webp'); }
+:root[data-theme="light"] { --bg-m-top: url('/images/admin-bg-light-m-top.webp'); --bg-m-bottom: url('/images/admin-bg-light-m-bottom.webp'); }
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme]) { --bg-m-top: url('/images/admin-bg-light-m-top.webp'); --bg-m-bottom: url('/images/admin-bg-light-m-bottom.webp'); }
+}
+@media (max-width: 900px) {
+  /* html خودش رنگ --bg را دارد؛ پس‌زمینهٔ body شفاف می‌شود تا لایه‌های z-index:-1 زیر آن پنهان نشوند. */
+  html { --bg-m-scale: 64vw; background: var(--bg); }
+  body { background: transparent; }
+  html::before, html::after {
+    content: ""; position: fixed; left: 0; z-index: -1; pointer-events: none;
+    width: var(--bg-m-scale); height: calc(var(--bg-m-scale) * 1.112);
+    background-size: 100% 100%; background-repeat: no-repeat;
+  }
+  html::before { top: 0; background-image: var(--bg-m-top); }
+  /* --bg-m-bottom-shift: چند درصد از ارتفاع طرح به بیرون از لبهٔ پایین رانده شود (بیشتر = طرح پایین‌تر). */
+  html::after { bottom: calc(var(--bg-m-scale) * 1.112 * var(--bg-m-bottom-shift, -0.22)); background-image: var(--bg-m-bottom); }
+}
+::selection { background: color-mix(in srgb, var(--accent) 35%, transparent); }
+* { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--brand) 35%, transparent) transparent; }

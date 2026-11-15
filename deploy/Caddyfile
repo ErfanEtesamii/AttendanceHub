@@ -1,0 +1,30 @@
+# Routing: app.<DOMAIN> = Hub, tg.<DOMAIN> = Telegram webhook (engine), <slug>.<DOMAIN> = company panel/Mini App (engine).
+{
+	email {$ACME_EMAIL}
+}
+(wildcard_tls) {
+	tls {
+		dns cloudflare {$CLOUDFLARE_API_TOKEN}
+	}
+}
+app.{$DOMAIN}, www.{$DOMAIN}, {$DOMAIN} {
+	import wildcard_tls
+	encode zstd gzip
+	reverse_proxy frontend:3000
+}
+tg.{$DOMAIN} {
+	import wildcard_tls
+	# Only the Telegram webhook is public on this host.
+	@hook path /tg/webhook/*
+	reverse_proxy @hook engine:3100
+	respond 404
+}
+*.{$DOMAIN} {
+	import wildcard_tls
+	encode zstd gzip
+	# The service-to-service API is reachable only on the private docker network, never from the internet.
+	@internal path /internal/* /tg/*
+	respond @internal 404
+	# Reserved names (api, hub, admin, ...) are refused by the engine resolver itself.
+	reverse_proxy engine:3100
+}

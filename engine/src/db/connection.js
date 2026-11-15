@@ -1,0 +1,70 @@
+// اتصال واحد (singleton) به فایل دیتابیس SQLite با better-sqlite3.
+// انتخاب SQLite برای فاز ۱: نیاز به سرویس دیتابیس جداگانه ندارد و روی ویندوز
+// در کنار اجرای برنامه با NSSM به‌سادگی کار می‌کند (فقط یک فایل .db).
+//
+// ساختار جداول دیگر اینجا ساخته نمی‌شود؛ هنگام اولین getDb() فقط migrationهای اعمال‌نشده
+// (src/db/migrations) اجرا می‌شوند. جزئیات: src/db/migrator.js
+
+const fs = require('fs');
+const path = require('path');
+const Database = require('better-sqlite3');
+const config = require('../config');
+const { migrate } = require('./migrator');
+const logger = require('../utils/logger');
+
+let dbInstance = null;
+
+// باز کردن فایل با pragmaهای استاندارد پروژه، بدون اجرای migration (برای CLI وضعیت/ابزارها)
+function openDatabase(dbPath = config.dbPath) {
+  const dbDir = path.dirname(dbPath);
+  if (!fs.existsSync(dbDir)) {
+    fs.mkdirSync(dbDir, { recursive: true });
+  }
+
+  const db = new Database(dbPath);
+  db.pragma('journal_mode = WAL'); // پایداری بهتر روی نوشتن‌های همزمان
+  db.pragma('foreign_keys = ON');
+  db.pragma('busy_timeout = 5000'); // اگر پروسه دیگری (مثلاً CLI migrate) قفل نوشتن دارد، چند ثانیه صبر کن
+  return db;
+}
+
+function getDb() {
+  // R2: در زمینهٔ شرکت، DB همان شرکت. در حالت MULTI_TENANT بدون زمینه = خطا (fail-closed، بدون fallback).
+  const tenancy = require('../tenancy');
+  const tenant = tenancy.currentTenant();
+  if (tenant) return tenancy.getManager().get(tenant);
+  if (config.multiTenant) {
+    throw new tenancy.TenantContextError('دسترسی به دیتابیس بدون زمینهٔ شرکت مجاز نیست (MULTI_TENANT=true).');
+  }
+  if (dbInstance) return dbInstance;
+
+  const db = openDatabase();
+  const backupDir = path.join(path.dirname(config.dbPath), 'backups');
+  try {
+    const { applied, backupPath } = migrate(db, {
+      backupDir,
+      log: (msg) => logger.info('migration', { message: msg }),
+    });
+    if (applied.length) {
+      logger.info('migrations_applied', { count: applied.length, migrations: applied, backupCreated: !!backupPath });
+    }
+  } catch (err) {
+    // سرور با ساختار نیمه‌کاره بالا نمی‌آید؛ migration خودش rollback شده است.
+    db.close();
+    throw err;
+  }
+
+  dbInstance = db;
+  return dbInstance;
+}
+
+// بستن اتصال singleton (خاموشی مرتب و ایزوله‌سازی تست‌ها)
+function closeDb() {
+  require('../tenancy').reset();
+  if (dbInstance) {
+    dbInstance.close();
+    dbInstance = null;
+  }
+}
+
+module.exports = { getDb, openDatabase, closeDb };
