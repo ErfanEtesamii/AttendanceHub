@@ -43,6 +43,10 @@ class CompanyPlanInput(BaseModel):
     plan: Literal["free", "team", "business"]
 
 
+class PlanRequestInput(BaseModel):
+    plan: Literal["team", "business"]
+
+
 class PlatformSettingsInput(BaseModel):
     require_company_review: bool
     max_companies_per_user: int = Field(ge=1, le=100)

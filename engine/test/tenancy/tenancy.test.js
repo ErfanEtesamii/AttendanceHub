@@ -21,7 +21,7 @@ config.dbPath = path.join(tmp, 'legacy.db');
 test.after(() => {
   config.multiTenant = false;
   closeDb();
-  fs.rmSync(tmp, { recursive: true, force: true });
+  try { fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); } catch { /* ویندوز: فایل SQLite هنوز قفل است؛ پوشه‌ی temp است */ };
 });
 
 const countUsers = (db) => db.prepare('SELECT COUNT(*) AS c FROM users').get().c;

@@ -18,7 +18,7 @@ Object.assign(config, { tenantsDir: path.join(tmp, 't'), registryPath: path.join
 const SECRET = 'a-test-secret-long-enough-0123456789-xyz';
 config.adminSessionSecret = SECRET;
 
-test.after(() => { config.multiTenant = false; closeDb(); fs.rmSync(tmp, { recursive: true, force: true }); });
+test.after(() => { config.multiTenant = false; closeDb(); try { fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); } catch { /* ویندوز: فایل SQLite هنوز قفل است؛ پوشه‌ی temp است */ }; });
 
 const as = (t, fn) => { config.multiTenant = true; try { return tenancy.runWithTenant(t, fn); } finally { config.multiTenant = false; } };
 

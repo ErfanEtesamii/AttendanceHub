@@ -11,13 +11,15 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
   const busy = useRef(false);
   const [cur, setCur] = useState<Item | null>(null);
   const [visible, setVisible] = useState(false);
+  const nextRef = useRef<() => void>(() => undefined);
   const next = useCallback(() => {
     if (busy.current || queue.current.length === 0) return;
     busy.current = true;
     const item = queue.current.shift()!;
     setCur(item); setVisible(true);
-    setTimeout(() => { setVisible(false); setTimeout(() => { busy.current = false; next(); }, 180); }, item.err ? 3000 : 2200);
+    setTimeout(() => { setVisible(false); setTimeout(() => { busy.current = false; nextRef.current(); }, 180); }, item.err ? 3000 : 2200);
   }, []);
+  useEffect(() => { nextRef.current = next; }, [next]);
   const push = useCallback((msg: string, err = false) => { queue.current.push({ msg, err }); next(); }, [next]);
   useEffect(() => () => { queue.current = []; }, []);
   return (

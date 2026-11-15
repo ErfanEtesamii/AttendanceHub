@@ -95,7 +95,7 @@ async function sendWeeklyReport(bot) {
 }
 
 async function sendMonthlyReport(bot) {
-  const range = jalaliMonthRange({ previous: true });
+  const range = jalaliMonthRange({ previous: true, date: require('../../utils/tenantClock').calendarDate() });
   await sendToManagersAndAdmins(bot, (recipient, team) => {
     if (team.length === 0) return null;
     const lines = [`🗓 گزارش ماهانه — ${range.label}`, ''];

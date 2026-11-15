@@ -70,7 +70,7 @@ async function sendMonthlyXlsxReports(bot, { now = new Date() } = {}) {
   const settings = settingsRepository.getAll();
   if (!settings.reportXlsxEnabled) return { skipped: 'disabled', sent: 0, failed: 0 };
 
-  const range = jalaliMonthRange({ previous: true, date: now });
+  const range = jalaliMonthRange({ previous: true, date: require('../../utils/tenantClock').calendarDate(now) });
   const year = range.jy;
   const month = range.jm;
   const closure = monthClosuresRepository.findByMonth(year, month);

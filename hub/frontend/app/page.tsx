@@ -1,28 +1,23 @@
 import Link from "next/link";
 import { brand } from "@/config/brand";
+import { ThemeToggle } from "@/components/theme-toggle";
+import { BrandMark } from "@/components/landing/brand-mark";
+import { HeroBoard } from "@/components/landing/hero-board";
+import { MethodTabs } from "@/components/landing/method-tabs";
 import "./landing.css";
 
 // ارقام پلن‌ها باید با hub/backend/app/plans.py یکی بماند.
 const plans = [
-  { name: "رایگان", members: 10, ranges: 1, fences: 1, featured: false },
-  { name: "تیم", members: 50, ranges: 5, fences: 5, featured: true },
-  { name: "سازمانی", members: 500, ranges: 20, fences: 50, featured: false },
-];
-
-const features = [
-  { t: "حضور با IP یا موقعیت", d: "فقط از شبکه‌ی شرکت، فقط داخل محدوده‌ی جغرافیایی، یا ترکیب هر دو؛ با بررسی دقت و تازگی موقعیت." },
-  { t: "بات و Mini App تلگرام", d: "کارمندان ورود، خروج، استراحت و دورکاری را مستقیم از تلگرام ثبت می‌کنند؛ بدون نصب اپ." },
-  { t: "چندشرکتی و ایزوله", d: "هر شرکت پایگاه‌داده‌ی جداگانه دارد؛ داده‌ی یک شرکت هیچ‌گاه به شرکت دیگر نمی‌رسد." },
-  { t: "تقویم و مرخصی فارسی", d: "تقویم شمسی، تعطیلات، مرخصی، مأموریت و اضافه‌کاری با گردش تأیید." },
-  { t: "ورود کارمندان با CSV", d: "فایل را بارگذاری کنید، پیش‌نمایش خطاها را ببینید و دعوت‌نامه‌ها را یک‌جا بفرستید." },
-  { t: "گزارش و ردپای تغییرات", d: "گزارش ماهانه، تسک‌های روزانه و audit کامل هر تغییر حساس." },
+  { name: "رایگان", who: "برای شروع و تیم‌های کوچک", members: 10, ranges: 1, fences: 1, featured: false },
+  { name: "تیم", who: "برای شرکت‌های در حال رشد", members: 50, ranges: 5, fences: 5, featured: true },
+  { name: "سازمانی", who: "برای چند شعبه و تیم‌های بزرگ", members: 500, ranges: 20, fences: 50, featured: false },
 ];
 
 const steps = [
   { t: "حساب بسازید", d: "با ایمیل سازمانی ثبت‌نام و تأیید کنید." },
-  { t: "شرکت را ثبت کنید", d: "ساعت کاری، تعطیلات و سیاست IP یا موقعیت را تعیین کنید." },
-  { t: "بات را متصل کنید", d: "بات مشترک یا بات اختصاصی شرکت خودتان." },
-  { t: "تیم را دعوت کنید", d: "دعوت تکی یا ایمپورت گروهی و شروع ثبت حضور." },
+  { t: "شرکت را ثبت کنید", d: "ساعت کاری، روز تعطیل و روش حضور (شبکه یا موقعیت) را تعیین کنید." },
+  { t: "بات را وصل کنید", d: "بات مشترک را بردارید یا بات اختصاصی شرکت خودتان را بگذارید." },
+  { t: "تیم را دعوت کنید", d: "تکی دعوت کنید یا فایل Excel/CSV را یک‌جا بارگذاری کنید." },
 ];
 
 const faqs = [
@@ -37,79 +32,127 @@ export default function Home() {
   return (
     <main className="lp">
       <header className="lp-nav">
-        <Link href="/" className="lp-brand">Attend<span>Hub</span></Link>
-        <nav aria-label="ناوبری اصلی">
-          <a href="#features">امکانات</a><a href="#plans">پلن‌ها</a><a href="#faq">پرسش‌ها</a>
-          <Link href="/login">ورود</Link>
-          <Link className="btn-primary lp-link-btn" href="/register">ثبت‌نام</Link>
-        </nav>
+        <div className="lp-wrap lp-nav-in">
+          <Link href="/" className="lp-brand" aria-label={`${brand.name}، صفحه‌ی اصلی`}><BrandMark size={34} /><span>Attend<b>Hub</b></span></Link>
+          <nav aria-label="ناوبری اصلی">
+            <a href="#methods">روش ثبت حضور</a><a href="#features">امکانات</a><a href="#plans">پلن‌ها</a><a href="#faq">پرسش‌ها</a>
+          </nav>
+          <div className="lp-nav-cta"><Link href="/login" className="lp-ghost">ورود</Link><Link href="/register" className="lp-solid">شروع رایگان</Link></div>
+        </div>
       </header>
 
       <section className="lp-hero">
-        <div>
-          <p className="lp-eyebrow">حضور و غیاب، برای تیم‌های واقعی</p>
-          <h1>حضور دقیق، مدیریت ساده؛ از اولین دعوت تا گزارش پایان ماه</h1>
-          <p className="lp-lead">{brand.name} درگاه راه‌اندازی و مدیریت حضور و غیاب تلگرامی است: شرکت را ثبت کنید، کارمندان را وارد کنید، سیاست IP یا موقعیت را انتخاب کنید و همان روز شروع کنید.</p>
-          <div className="lp-cta">
-            <Link className="btn-primary" href="/register">شروع رایگان</Link>
-            <a href="#features">امکانات را ببینید</a>
+        <div className="lp-wrap lp-hero-in">
+          <div className="lp-hero-copy">
+            <h1>ببینید چه کسی سر&nbsp;کار است؛ بی‌پیگیری و بی‌اکسل</h1>
+            <p>کارمندان ورود و خروج را از تلگرام ثبت می‌کنند. شما همه‌ی تیم را در یک تابلوی زنده می‌بینید و گزارش پایان ماه خودش آماده است.</p>
+            <div className="lp-cta">
+              <Link href="/register" className="lp-solid lp-big">ساخت شرکت، رایگان</Link>
+              <a href="#methods" className="lp-ghost lp-big">دیدن روش کار</a>
+            </div>
+            <ul className="lp-facts">
+              <li>بدون کارت بانکی</li><li>راه‌اندازی در چند دقیقه</li><li>داده‌ی هر شرکت جدا</li>
+            </ul>
+          </div>
+          <HeroBoard />
+        </div>
+      </section>
+
+      <section id="methods" className="lp-sec">
+        <div className="lp-wrap">
+          <header className="lp-sec-head"><h2>خودتان تعیین کنید حضور از کجا معتبر است</h2><p>دو روش، قابل تغییر در هر زمان از تنظیمات شرکت.</p></header>
+          <MethodTabs />
+        </div>
+      </section>
+
+      <section id="features" className="lp-sec lp-sec-tint">
+        <div className="lp-wrap">
+          <header className="lp-sec-head"><h2>هر چیزی که تیم شما روزانه لازم دارد</h2><p>روی موتور حضور و غیابی ساخته شده که در یک شرکت واقعی هر روز استفاده می‌شود.</p></header>
+          <div className="lp-bento">
+            <article className="b b-tg">
+              <h3>ثبت حضور از داخل تلگرام</h3>
+              <p>ورود، خروج، استراحت و دورکاری با یک دکمه. نیازی به نصب اپ جدید نیست.</p>
+              <div className="chat" aria-hidden="true">
+                <div className="bub in">ورود ثبت شد ✓<small>۰۸:۵۲</small></div>
+                <div className="bub me">شروع استراحت</div>
+                <div className="bub in">استراحت شروع شد<small>۱۰:۳۰</small></div>
+              </div>
+            </article>
+            <article className="b b-cal">
+              <h3>تقویم شمسی و مرخصی</h3>
+              <p>تعطیلات رسمی، مرخصی، مأموریت و اضافه‌کاری با تأیید سرپرست.</p>
+              <div className="cal" aria-hidden="true">{Array.from({ length: 21 }, (_, i) => <i key={i} className={[3, 4, 10, 11, 17, 18].includes(i) ? "off" : i === 8 ? "today" : i === 14 || i === 15 ? "leave" : ""}>{(i + 1).toLocaleString("fa-IR")}</i>)}</div>
+            </article>
+            <article className="b b-iso">
+              <h3>هر شرکت، دیتابیس جدا</h3>
+              <p>داده و نشست هر شرکت از شرکت‌های دیگر کاملاً مستقل است.</p>
+            </article>
+            <article className="b b-csv">
+              <h3>ورود گروهی با Excel یا CSV</h3>
+              <p>پیش‌نمایش خطای هر ردیف را قبل از ارسال دعوت‌نامه‌ها ببینید.</p>
+              <div className="rows" aria-hidden="true"><span className="ok">ali@acme.ir</span><span className="ok">sara@acme.ir</span><span className="err">reza@acme (ایمیل نامعتبر)</span></div>
+            </article>
+            <article className="b b-audit">
+              <h3>گزارش ماهانه و ردپای هر تغییر</h3>
+              <p>چه کسی، چه زمانی، چه چیزی را تغییر داد؛ برای تغییرهای حساس همیشه ثبت می‌شود.</p>
+              <ul className="log" aria-hidden="true"><li><b>تغییر سیاست حضور</b><span>مدیر · ۱۴:۰۲</span></li><li><b>تأیید مرخصی</b><span>سرپرست · ۱۱:۴۰</span></li><li><b>اصلاح رکورد ورود</b><span>مدیر · ۰۹:۱۵</span></li></ul>
+            </article>
           </div>
         </div>
-        <aside className="lp-mock" aria-label="نمونه‌ی نمایشی پنل">
-          <b>نمونه‌ی نمایشی · امروز</b>
-          <div className="lp-mock-row"><span>علی رضایی</span><span className="lp-chip ok">حاضر ۰۸:۵۲</span></div>
-          <div className="lp-mock-row"><span>سارا محمدی</span><span className="lp-chip info">دورکاری</span></div>
-          <div className="lp-mock-row"><span>رضا احمدی</span><span className="lp-chip warn">تأخیر ۱۲ دقیقه</span></div>
-          <div className="lp-mock-row"><span>مریم کریمی</span><span className="lp-chip info">مرخصی</span></div>
-        </aside>
       </section>
 
-      <section id="features" className="lp-section">
-        <h2>هر آنچه برای حضور و غیاب لازم است</h2>
-        <p className="sub">ساخته‌شده روی موتور حضور و غیابی که در یک شرکت واقعی استفاده می‌شود.</p>
-        <div className="lp-grid">{features.map((f) => <article key={f.t} className="lp-card"><h3>{f.t}</h3><p>{f.d}</p></article>)}</div>
-      </section>
-
-      <section className="lp-section">
-        <h2>چهار گام تا شروع</h2>
-        <p className="sub">معمولاً کمتر از ده دقیقه.</p>
-        <div className="lp-grid">{steps.map((s, i) => <article key={s.t} className="lp-card"><div className="lp-step-n" aria-hidden="true">{i + 1}</div><h3>{s.t}</h3><p>{s.d}</p></article>)}</div>
-      </section>
-
-      <section id="plans" className="lp-section">
-        <h2>پلن‌ها</h2>
-        <p className="sub">با پلن رایگان شروع کنید؛ هر زمان تیم بزرگ‌تر شد ارتقا دهید.</p>
-        <div className="lp-grid">
-          {plans.map((p) => (
-            <article key={p.name} className={`lp-card lp-plan${p.featured ? " featured" : ""}`}>
-              <h3>{p.name}</h3>
-              <ul><li>تا {p.members} عضو</li><li>{p.ranges} محدوده‌ی IP</li><li>{p.fences} محدوده‌ی جغرافیایی</li></ul>
-            </article>
-          ))}
+      <section className="lp-sec">
+        <div className="lp-wrap">
+          <header className="lp-sec-head"><h2>چهار قدم تا اولین ثبت حضور</h2><p>معمولاً کمتر از ده دقیقه.</p></header>
+          <ol className="lp-steps">{steps.map((s, i) => <li key={s.t}><span aria-hidden="true">{(i + 1).toLocaleString("fa-IR")}</span><h3>{s.t}</h3><p>{s.d}</p></li>)}</ol>
         </div>
-        <p className="sub" style={{ marginTop: "var(--space-4)" }}>قیمت و پرداخت به‌زودی اعلام می‌شود؛ ارتقای پلن فعلاً با پشتیبانی انجام می‌شود.</p>
       </section>
 
-      <section className="lp-section">
-        <div className="lp-note"><b>صادقانه:</b> ثبت حضور با موقعیت، ریسک تقلب را کم می‌کند اما حذف نمی‌کند. برای کنترل سخت‌گیرانه‌تر از ترکیب IP و موقعیت استفاده کنید.</div>
+      <section id="plans" className="lp-sec lp-sec-tint">
+        <div className="lp-wrap">
+          <header className="lp-sec-head"><h2>با رایگان شروع کنید، هر وقت لازم شد ارتقا دهید</h2><p>قیمت و پرداخت به‌زودی اعلام می‌شود؛ ارتقای پلن فعلاً با پشتیبانی انجام می‌شود.</p></header>
+          <div className="lp-plans">
+            {plans.map((p) => (
+              <article key={p.name} className={`lp-plan${p.featured ? " featured" : ""}`}>
+                {p.featured && <em>پیشنهاد برای اکثر شرکت‌ها</em>}
+                <h3>{p.name}</h3><p>{p.who}</p>
+                <ul><li>تا <b>{p.members.toLocaleString("fa-IR")}</b> عضو</li><li><b>{p.ranges.toLocaleString("fa-IR")}</b> محدوده‌ی IP</li><li><b>{p.fences.toLocaleString("fa-IR")}</b> محدوده‌ی جغرافیایی</li><li>بات تلگرام و Mini App</li></ul>
+                <Link href="/register" className={p.featured ? "lp-solid" : "lp-ghost"}>شروع با پلن {p.name}</Link>
+              </article>
+            ))}
+          </div>
+        </div>
       </section>
 
-      <section id="faq" className="lp-section lp-faq">
-        <h2>پرسش‌های متداول</h2>
-        {faqs.map((f) => <details key={f.q}><summary>{f.q}</summary><p>{f.a}</p></details>)}
+      <section className="lp-sec">
+        <div className="lp-wrap lp-narrow">
+          <div className="lp-note"><b>صادقانه:</b> ثبت حضور با موقعیت، ریسک تقلب را کم می‌کند اما حذف نمی‌کند. ثبت حضور وابسته به در دسترس بودن تلگرام است.</div>
+        </div>
       </section>
 
-      <section className="lp-section">
-        <div className="lp-final">
-          <h2 style={{ marginTop: 0 }}>امروز شروع کنید</h2>
-          <p className="lp-lead" style={{ margin: "0 auto" }}>ثبت‌نام رایگان است و نیازی به کارت بانکی ندارد.</p>
-          <div className="lp-cta" style={{ justifyContent: "center" }}><Link className="btn-primary" href="/register">ساخت حساب</Link></div>
+      <section id="faq" className="lp-sec">
+        <div className="lp-wrap lp-narrow lp-faq">
+          <header className="lp-sec-head"><h2>پرسش‌های متداول</h2></header>
+          {faqs.map((f) => <details key={f.q}><summary>{f.q}</summary><p>{f.a}</p></details>)}
+        </div>
+      </section>
+
+      <section className="lp-final">
+        <div className="lp-wrap">
+          <BrandMark size={52} />
+          <h2>تابلوی حضور تیم‌تان را امروز بسازید</h2>
+          <p>ثبت‌نام رایگان است و نیازی به کارت بانکی ندارد.</p>
+          <Link href="/register" className="lp-solid lp-big">ساخت شرکت، رایگان</Link>
         </div>
       </section>
 
       <footer className="lp-footer">
-        <Link href="/about">درباره ما</Link><Link href="/terms">شرایط</Link><Link href="/privacy">حریم خصوصی</Link><Link href="/contact">تماس</Link>
+        <div className="lp-wrap lp-footer-in">
+          <Link href="/" className="lp-brand"><BrandMark size={28} /><span>Attend<b>Hub</b></span></Link>
+          <nav aria-label="پیوندهای پایین صفحه"><Link href="/about">درباره ما</Link><Link href="/terms">شرایط</Link><Link href="/privacy">حریم خصوصی</Link><Link href="/contact">تماس</Link></nav>
+        </div>
       </footer>
+      <ThemeToggle />
     </main>
   );
 }

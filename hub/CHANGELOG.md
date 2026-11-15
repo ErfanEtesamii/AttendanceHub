@@ -4,7 +4,7 @@ All notable changes to this project are documented in this file.
 
 ## Unreleased — UI بازطراحی بر پایه‌ی موتور
 - CSS واقعی موتور (۶۵ فایل) و کیت کامپوننت مشترک (AppShell، Card، Stat، Badge، Modal/ConfirmDialog، Tabs، Toast، Skeleton) جایگزین Tailwind شد.
-- همه‌ی صفحات داشبورد، پنل شرکت، ویزارد ثبت شرکت (خطای هر فیلد، ویرایش در بازبینی)، پلتفرم، ورود/ثبت‌نام و خطا/۴۰۴ با UI موتور بازنویسی شدند؛ لندینگ هنوز CSS خودش را دارد.
+- همه‌ی صفحات داشبورد، پنل شرکت، ویزارد ثبت شرکت (خطای هر فیلد، ویرایش در بازبینی)، پلتفرم، ورود/ثبت‌نام و خطا/۴۰۴ با UI موتور بازنویسی شدند؛ لندینگ از نو طراحی شد: هیرو با تابلوی زنده‌ی حضور، انتخاب روش ثبت حضور، امکانات، پلن‌ها، نشان و آیکن برند.
 - ایمپورت: مراحل، drag-and-drop، `.xlsx`. CSP: `script-src 'unsafe-inline'` (قبل از production باید nonce شود).
 - نصب: `install.sh` / `install.ps1`، fallback به `npm install` در Dockerfileها، `ENGINE_PANEL_ORIGIN_TEMPLATE`.
 

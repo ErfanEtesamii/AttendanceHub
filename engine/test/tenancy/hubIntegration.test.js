@@ -21,7 +21,7 @@ const SECRET = 's'.repeat(40);
 const KEY = 'k'.repeat(40);
 config.engineEncryptionKey = KEY;
 config.adminSessionSecret = 'a-test-secret-long-enough-0123456789-xyz';
-test.after(() => { config.multiTenant = false; config.tenantBaseDomain = ''; tenancy.reset(); closeDb(); fs.rmSync(tmp, { recursive: true, force: true }); });
+test.after(() => { config.multiTenant = false; config.tenantBaseDomain = ''; tenancy.reset(); closeDb(); try { fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); } catch { /* ویندوز: فایل SQLite هنوز قفل است؛ پوشه‌ی temp است */ }; });
 
 // ---------- HMAC سرویس‌به‌سرویس ----------
 function signedReq(over = {}, clock = { t: 1_700_000_000_000 }) {

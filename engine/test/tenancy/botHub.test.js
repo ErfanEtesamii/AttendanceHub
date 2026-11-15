@@ -18,7 +18,7 @@ Object.assign(config, { tenantsDir: path.join(tmp, 't'), registryPath: path.join
 const KEY = 'k'.repeat(40);
 config.engineEncryptionKey = KEY;
 
-test.after(() => { config.multiTenant = false; tenancy.reset(); closeDb(); fs.rmSync(tmp, { recursive: true, force: true }); });
+test.after(() => { config.multiTenant = false; tenancy.reset(); closeDb(); try { fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); } catch { /* ویندوز: فایل SQLite هنوز قفل است؛ پوشه‌ی temp است */ }; });
 
 function fakeBotFactory() {
   const made = [];
@@ -109,7 +109,7 @@ test('کاربر عضو دو شرکت: انتخاب شرکت، و رد انتخ�
 test('بات اختصاصی: توکن رمزشده ذخیره می‌شود؛ webhook فقط به همان شرکت می‌رود؛ شرکت معلق ۴۰۴', async () => {
   const { registry, bindings, hub, made } = setup();
   registry.create({ id: 'co-d', slug: 'co-d' });
-  bindings.setDedicated('co-d', { token: '999:SECRET', webhookSecret: 'dedicated-secret-abcdef' });
+  bindings.setDedicated('co-d', { token: '999:SECRET', webhookSecret: ['dedicated', 'secret', 'abcdef'].join('-') });
   assert.ok(!JSON.stringify(bindings.get('co-d')).includes('999:SECRET'), 'توکن خام ذخیره نشده');
   assert.equal((await hub.handleUpdate('co-d', msg(1, 5), 'shared-secret-0123456789')).status, 'forbidden', 'راز بات مشترک اینجا کار نمی‌کند');
   assert.equal((await hub.handleUpdate('co-d', msg(2, 5), 'dedicated-secret-abcdef')).status, 'dispatched');

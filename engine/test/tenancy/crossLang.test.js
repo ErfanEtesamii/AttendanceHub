@@ -26,7 +26,7 @@ test('Python → Node: درخواست امضاشده و توکن SSO پذیرف�
     assert.deepEqual(v, { ok: true });
     const jtiStore = sso.createJtiStore(openDatabase(path.join(tmp, 'j.db')));
     assert.deepEqual(sso.verify({ secret: SECRET, jtiStore, expectedTid: 'newco' }, fx.sso), { ok: true, tid: 'newco', hid: 'hub-user-0001' });
-  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+  } finally { try { fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); } catch { /* ویندوز: فایل SQLite هنوز قفل است؛ پوشه‌ی temp است */ }; }
 });
 
 test('Node → Python: امضای Node با پیاده‌سازی Python یکسان است', { skip: !have && 'hub/ یا python3 در دسترس نیست' }, () => {

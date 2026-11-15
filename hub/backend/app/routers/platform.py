@@ -10,7 +10,7 @@ from sqlalchemy import func
 from app.models import AuditLog, BotConfiguration, Company, Invitation, Membership, PlatformSetting, PolicyGeofence, PolicyIpRange, User
 from app.deps import current_user
 from app.platform_settings import setting_value
-from app.plans import limits_for, policy_within_limits
+from app.plans import PLANS, limits_for, policy_within_limits
 from app.schemas import CompanyPlanInput, CompanyStatusInput, PlatformSettingsInput
 
 router = APIRouter(prefix="/api/v1/platform", tags=["platform"])
@@ -33,6 +33,22 @@ def list_platform_companies(search: str | None = None, status: str | None = None
         statement = statement.where(Company.status == status)
     companies = session.scalars(statement.order_by(Company.created_at.desc()).limit(100)).all()
     return [{"name": company.name, "slug": company.slug, "timezone": company.timezone, "status": company.status, "plan": company.plan} for company in companies]
+
+
+@router.get("/plan-requests")
+def list_plan_requests(_: User = Depends(platform_admin), session: Session = Depends(get_session)) -> list[dict[str, str]]:
+    """Newest upgrade request per company that is still unmet (company is not already on that plan)."""
+    rows = session.execute(select(AuditLog, Company).join(Company, Company.id == AuditLog.company_id).where(AuditLog.action.like("plan.upgrade_requested:%")).order_by(AuditLog.created_at.desc()).limit(200)).all()
+    seen: set = set()
+    out: list[dict[str, str]] = []
+    for log, company in rows:
+        if company.id in seen:
+            continue
+        seen.add(company.id)
+        wanted = log.action.split(":", 1)[1]
+        if wanted != company.plan and wanted in PLANS and PLANS[wanted]["max_members"] > PLANS[company.plan]["max_members"]:
+            out.append({"slug": company.slug, "name": company.name, "current": company.plan, "requested": wanted, "at": log.created_at.isoformat()})
+    return out
 
 
 @router.get("/settings")

@@ -11,6 +11,7 @@ import en from "../../messages/en.json";
 type Plan = "free" | "team" | "business";
 type Company = { name: string; slug: string; timezone: string; status: "active" | "pending_review" | "suspended"; plan: Plan };
 const PLAN_LABEL: Record<"fa" | "en", Record<Plan, string>> = { fa: { free: "رایگان", team: "تیم", business: "سازمانی" }, en: { free: "Free", team: "Team", business: "Business" } };
+type PlanRequest = { slug: string; name: string; current: Plan; requested: Plan; at: string };
 type Settings = { require_company_review: boolean; max_companies_per_user: number; shared_bot_username: string | null };
 
 export default function PlatformPage() {
@@ -19,6 +20,7 @@ export default function PlatformPage() {
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState("");
   const [error, setError] = useState("");
+  const [requests, setRequests] = useState<PlanRequest[]>([]);
   const toast = useToast();
   const [pending, setPending] = useState<{ company: Company; next: "active" | "suspended" } | null>(null);
   const [locale] = useState<"fa" | "en">(() => typeof document !== "undefined" && document.documentElement.lang === "en" ? "en" : "fa");
@@ -44,6 +46,8 @@ export default function PlatformPage() {
       .catch(() => setError(t.error));
   }, [t.error]);
 
+  useEffect(() => { fetch("/api/v1/platform/plan-requests").then((r) => (r.ok ? r.json() : [])).then(setRequests).catch(() => undefined); }, [companies]);
+
   async function changeStatus(company: Company, nextStatus: "active" | "suspended") {
     const response = await fetch(`/api/v1/platform/companies/${encodeURIComponent(company.slug)}/status`, {
       method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ status: nextStatus }),
@@ -57,7 +61,7 @@ export default function PlatformPage() {
     const response = await fetch(`/api/v1/platform/companies/${encodeURIComponent(company.slug)}/plan`, {
       method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ plan }),
     });
-    if (response.ok) { setCompanies((items) => items.map((item) => item.slug === company.slug ? { ...item, plan } : item)); toast(t.saved); }
+    if (response.ok) { setCompanies((items) => items.map((item) => item.slug === company.slug ? { ...item, plan } : item)); setRequests((r) => r.filter((x) => x.slug !== company.slug)); toast(t.saved); }
     else toast(response.status === 409 ? (locale === "fa" ? "مصرف فعلی شرکت از سقف پلن مقصد بیشتر است." : "Current usage exceeds the target plan.") : t.error, true);
   }
 
@@ -82,6 +86,14 @@ export default function PlatformPage() {
             <option value="">{t.all}</option><option value="active">{t.active}</option><option value="pending_review">{t.pending_review}</option><option value="suspended">{t.suspended}</option></select></label>
         </div>
       </Card>
+      {requests.length > 0 && (
+        <Card title={`درخواست‌های ارتقا (${requests.length.toLocaleString("fa-IR")})`} flush>
+          <div className="table-wrap"><table><thead><tr><th>{t.company}</th><th>پلن فعلی</th><th>پلن درخواستی</th><th></th></tr></thead>
+            <tbody>{requests.map((r) => { const c = companies.find((x) => x.slug === r.slug) ?? { name: r.name, slug: r.slug, timezone: "", status: "active" as const, plan: r.current }; return (
+              <tr key={r.slug}><td>{r.name} <span dir="ltr" className="muted">({r.slug})</span></td><td>{PLAN_LABEL[locale][r.current]}</td><td><Badge tone="purple">{PLAN_LABEL[locale][r.requested]}</Badge></td>
+                <td><button type="button" className="btn primary" onClick={() => changePlan(c, r.requested)}>تأیید و اعمال</button></td></tr>); })}</tbody></table></div>
+        </Card>
+      )}
       {companies.length === 0 ? <EmptyState icon="inbox" message={t.empty} /> : (
         <Card flush>
           <div className="table-wrap"><table>

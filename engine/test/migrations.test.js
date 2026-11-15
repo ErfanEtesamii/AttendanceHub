@@ -258,7 +258,8 @@ describe('rebuildTable — تغییر CHECK روی جدول مرجع‌شده', 
     updated_at TEXT NOT NULL DEFAULT (datetime('now')),
     session_version INTEGER NOT NULL DEFAULT 0,
     shift_id INTEGER, -- migration ۰۰۹ (S3-6a)؛ بدون FK چون این fixture جدول work_shifts ندارد
-    hourly_rate_kt INTEGER NULL CHECK (hourly_rate_kt IS NULL OR hourly_rate_kt >= 0)
+    hourly_rate_kt INTEGER NULL CHECK (hourly_rate_kt IS NULL OR hourly_rate_kt >= 0),
+    hub_user_id TEXT -- migration ۰۵۲ (AttendHub)؛ ایندکس یکتای آن در rebuild دوباره ساخته می‌شود
   )`;
 
   function migrationSource(foreignKeysLine) {
@@ -354,7 +355,7 @@ describe('migration 002 — session_version', () => {
     assert.equal(usersAfter.length, usersBefore.length);
     usersAfter.forEach((u, i) => {
       assert.equal(u.session_version, 0);
-      const { session_version: _sv, shift_id: _shift, hourly_rate_kt: _rate, ...rest } = u; // ستون نرخ: migration ۰۴۳
+      const { session_version: _sv, shift_id: _shift, hourly_rate_kt: _rate, hub_user_id: _hub, ...rest } = u; // ستون نرخ: migration ۰۴۳
       assert.deepEqual(rest, usersBefore[i]);
     });
   });

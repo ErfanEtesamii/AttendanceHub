@@ -14,7 +14,7 @@ const remindedToday = new Set(); // key: `${date}:${userId}`
 async function checkCheckoutReminders(bot, { now = new Date() } = {}) {
   const settings = settingsRepository.getAll();
   const nowMinutes = minutesSinceMidnight(now, settings.timezone); // ساعت دیواری شرکت، نه ساعت سیستم
-  const today = now.toISOString().slice(0, 10); // همان todayDateString (UTC)، با now قابل‌تزریق
+  const today = require('../../utils/tenantClock').todayString(now); // همان todayDateString، با now قابل‌تزریق
   const holidays = holidaysRepository.listByDate(today);
   const activeUsers = usersRepository.listUsers({ onlyActive: true });
 

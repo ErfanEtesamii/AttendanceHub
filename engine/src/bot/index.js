@@ -38,14 +38,14 @@ const {
   handleFixStatusCallback,
 } = require('./commands/fixRecord');
 
-function createBot() {
-  if (!config.telegramBotToken) {
+function createBot({ token = config.telegramBotToken, polling = true } = {}) {
+  if (!token) {
     throw new Error(
       'TELEGRAM_BOT_TOKEN تنظیم نشده است. مقدار آن را در .env قرار دهید (از BotFather بگیرید).'
     );
   }
 
-  const bot = new TelegramBot(config.telegramBotToken, { polling: true });
+  const bot = new TelegramBot(token, { polling });
   // بخش ۲-ج۱: نبض واقعی polling برای /api/health و watchdog (متد getUpdates پیچیده می‌شود)
   instrumentBot(bot);
 
@@ -213,4 +213,4 @@ async function stopBot(bot) {
   if (bot && typeof bot.stopPolling === 'function') await bot.stopPolling();
 }
 
-module.exports = { startBot, stopBot };
+module.exports = { startBot, stopBot, createBot };

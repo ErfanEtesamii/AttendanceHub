@@ -214,7 +214,7 @@ export default function NewCompanyPage() {
   const weekdays = [t.saturday, t.sunday, t.monday, t.tuesday, t.wednesday, t.thursday, t.friday];
   const dayNumbers = [5, 6, 0, 1, 2, 3, 4];
   const stepNames = ["شرکت", "ساعت کار", "روش حضور", "بات", "بازبینی"];
-  const Err = ({ k }: { k: string }) => <div className={`form-msg${show(k) ? " err" : ""}`} role="alert">{show(k)}</div>;
+  const err = (k: string) => <div className={`form-msg${show(k) ? " err" : ""}`} role="alert">{show(k)}</div>;
   const upd = <K extends "extra_ip_ranges" | "extra_geofences">(key: K, idx: number, patch: Partial<WizardData[K][number]>) =>
     update(key, (data[key] as object[]).map((it, p) => (p === idx ? { ...it, ...patch } : it)) as WizardData[K]);
 
@@ -252,13 +252,13 @@ export default function NewCompanyPage() {
         <div className="form">
           {step === 1 && <>
             <div className="form-grid">
-              <label className="field"><span>{t.name} *</span><input value={data.name} aria-invalid={!!show("name")} onChange={(e) => update("name", e.target.value)} /><Err k="name" /></label>
+              <label className="field"><span>{t.name} *</span><input value={data.name} aria-invalid={!!show("name")} onChange={(e) => update("name", e.target.value)} />{err("name")}</label>
               <label className="field"><span>{t.nameEn}</span><input dir="ltr" value={data.name_en} onChange={(e) => update("name_en", e.target.value)} /></label>
             </div>
             <label className="field"><span>{t.slug} *</span><input dir="ltr" value={data.slug} aria-invalid={!!show("slug")} onChange={(e) => update("slug", e.target.value.toLowerCase())} />
               <span className="muted" dir="ltr">{data.slug || "your-company"}.attendhub.app</span>
               {slugAvailable !== null && !errs.slug && <Badge tone={slugAvailable ? "green" : "red"} dot>{slugAvailable ? t.slugAvailable : t.slugUnavailable}</Badge>}
-              <Err k="slug" /></label>
+              {err("slug")}</label>
             <div className="form-grid">
               <label className="field"><span>{t.industry}</span><input value={data.industry} onChange={(e) => update("industry", e.target.value)} /></label>
               <label className="field"><span>{t.employeeCount}</span><input value={data.employee_count_range} onChange={(e) => update("employee_count_range", e.target.value)} /></label>
@@ -271,13 +271,13 @@ export default function NewCompanyPage() {
           {step === 2 && <>
             <label className="field"><span>{t.timezone}</span><input dir="ltr" value={data.timezone} onChange={(e) => update("timezone", e.target.value)} /></label>
             <div className="field"><span>{t.weekend}</span>{dayChips("weekend_days")}</div>
-            <div className="field"><span>{t.halfDay}</span>{dayChips("half_day_weekdays")}<Err k="days" /></div>
+            <div className="field"><span>{t.halfDay}</span>{dayChips("half_day_weekdays")}{err("days")}</div>
             <div className="form-grid">
               <label className="field"><span>{t.workStart}</span><input type="time" value={data.work_start} onChange={(e) => update("work_start", e.target.value)} /></label>
               <label className="field"><span>{t.workEnd}</span><input type="time" value={data.work_end} onChange={(e) => update("work_end", e.target.value)} /></label>
               <label className="field"><span>{t.lateGrace}</span><input type="number" min={0} max={180} value={data.late_grace_minutes} onChange={(e) => update("late_grace_minutes", Number(e.target.value))} /></label>
             </div>
-            <Err k="hours" />
+            {err("hours")}
           </>}
           {step === 3 && <>
             <div className="form-grid" role="radiogroup" aria-label={t.mode}>
@@ -285,7 +285,7 @@ export default function NewCompanyPage() {
               {modeCard(data.mode === "location", () => update("mode", "location"), t.location, "ثبت حضور فقط داخل محدوده‌ی جغرافیایی")}
             </div>
             {data.mode === "ip" ? <>
-              <label className="field"><span>{t.cidr}</span><input dir="ltr" placeholder="203.0.113.0/24" value={data.allowed_cidr} aria-invalid={!!show("cidr")} onChange={(e) => update("allowed_cidr", e.target.value)} /><Err k="cidr" /></label>
+              <label className="field"><span>{t.cidr}</span><input dir="ltr" placeholder="203.0.113.0/24" value={data.allowed_cidr} aria-invalid={!!show("cidr")} onChange={(e) => update("allowed_cidr", e.target.value)} />{err("cidr")}</label>
               <div className="header-actions"><button type="button" className="btn ghost" onClick={detectIp}>{t.myIp}</button></div>
               {/^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(data.allowed_cidr) && <p role="note" className="muted">{t.privateIpWarning}</p>}
               {data.extra_ip_ranges.map((r, i) => (
@@ -301,7 +301,7 @@ export default function NewCompanyPage() {
                 <label className="field"><span>{t.longitude}</span><input dir="ltr" type="number" step="any" value={data.longitude} onChange={(e) => update("longitude", e.target.value)} /></label>
                 <label className="field"><span>{t.radius}</span><input type="number" min={20} max={5000} value={data.radius_meters} onChange={(e) => update("radius_meters", Number(e.target.value))} /></label>
               </div>
-              <Err k="coords" />
+              {err("coords")}
               <div className="header-actions"><button type="button" className="btn ghost" onClick={locate}>{t.myLocation}</button></div>
               <LocationPickerMap latitude={data.latitude === "" ? null : Number(data.latitude)} longitude={data.longitude === "" ? null : Number(data.longitude)} radiusMeters={data.radius_meters} onPick={(la, lo) => setData((c) => ({ ...c, latitude: String(la), longitude: String(lo) }))} label={t.location} />
               {data.extra_geofences.map((f, i) => (
@@ -322,7 +322,7 @@ export default function NewCompanyPage() {
             </div>
             {data.bot_mode === "dedicated" && <>
               <ol className="muted u-copy"><li>در تلگرام با @BotFather گفتگو کنید و دستور /newbot را بزنید.</li><li>توکن دریافتی را اینجا بچسبانید.</li></ol>
-              <label className="field"><span>{t.botToken}</span><input dir="ltr" type="password" autoComplete="off" value={data.dedicated_token} aria-invalid={!!show("token")} onChange={(e) => update("dedicated_token", e.target.value)} /><span className="muted">{t.botTokenNote}</span><Err k="token" /></label>
+              <label className="field"><span>{t.botToken}</span><input dir="ltr" type="password" autoComplete="off" value={data.dedicated_token} aria-invalid={!!show("token")} onChange={(e) => update("dedicated_token", e.target.value)} /><span className="muted">{t.botTokenNote}</span>{err("token")}</label>
             </>}
           </>}
           {step === 5 && <>

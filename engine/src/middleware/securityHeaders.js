@@ -67,7 +67,7 @@ function securityHeaders(req, res, next) {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   // فقط origin (بدون مسیر/query) به سایت‌های دیگر؛ چون آدرس ورود ممکن است ?t=<توکن> داشته باشد
   res.setHeader('Referrer-Policy', 'strict-origin');
-  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(self), payment=(), usb=(), interest-cohort=()');
+  res.setHeader('Permissions-Policy', `camera=(), microphone=(), geolocation=${kind === 'api' ? '()' : '(self)'}, payment=(), usb=(), interest-cohort=()`);
 
   if (kind === 'api') {
     res.setHeader('X-Frame-Options', 'DENY');

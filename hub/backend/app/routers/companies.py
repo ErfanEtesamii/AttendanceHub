@@ -29,7 +29,7 @@ from app.models import AttendancePolicy, AuditLog, BotConfiguration, Company, Co
 from app.platform_settings import setting_value
 from app.rate_limit import allow_request
 from app.mail import get_invitation_sender
-from app.schemas import EmployeeImportInput, AttendancePolicyTestInput, AttendancePolicyUpdateInput, BotConfigurationInput, BotRotateInput, CompanyCreateInput, CompanyDangerInput, CompanyUpdateInput, DraftCompanyInput, GeofenceInput, HolidayInput, InvitationAcceptInput, InvitationCreateInput, IpRangeInput, MembershipManagerInput, MembershipRoleUpdateInput, MembershipStatusInput, TransferOwnershipInput, WorkCalendarInput
+from app.schemas import PlanRequestInput, EmployeeImportInput, AttendancePolicyTestInput, AttendancePolicyUpdateInput, BotConfigurationInput, BotRotateInput, CompanyCreateInput, CompanyDangerInput, CompanyUpdateInput, DraftCompanyInput, GeofenceInput, HolidayInput, InvitationAcceptInput, InvitationCreateInput, IpRangeInput, MembershipManagerInput, MembershipRoleUpdateInput, MembershipStatusInput, TransferOwnershipInput, WorkCalendarInput
 from app.security import new_refresh_token, token_digest, verify_password
 
 router = APIRouter(prefix="/api/v1/companies", tags=["companies"])
@@ -145,6 +145,28 @@ def company_overview(slug: str, user: User = Depends(current_user), session: Ses
     invited = session.scalar(select(func.count()).select_from(Invitation).where(Invitation.company_id == company.id))
     policy_tested = session.scalar(select(AuditLog.id).where(AuditLog.company_id == company.id, AuditLog.action == "attendance_policy.tested").limit(1)) is not None
     return {"name": company.name, "status": company.status, "member_count": member_count or 0, "attendance_mode": policy.mode if policy else "not_configured", "bot_configured": bot is not None and bot.status == "ready", "first_member_invited": bool(invited or (member_count or 0) > 1), "policy_tested": policy_tested, "engine_status": engine_status(company.id, settings), "plan": company.plan, "usage": plan_usage(session, company)}
+
+
+@router.get("/{slug}/plan")
+def company_plan(slug: str, user: User = Depends(current_user), session: Session = Depends(get_session)) -> dict:
+    """Current plan, usage and the plan table, plus whether an upgrade request is already waiting."""
+    company = get_company_context(slug, user, session, "company.read").company
+    pending = session.scalar(select(AuditLog.action).where(AuditLog.company_id == company.id, AuditLog.action.like("plan.upgrade_requested:%")).order_by(AuditLog.created_at.desc()).limit(1))
+    requested = pending.split(":", 1)[1] if pending else None
+    if requested == company.plan or requested not in PLANS or PLANS[requested]["max_members"] <= PLANS[company.plan]["max_members"]:
+        requested = None
+    return {"plan": company.plan, "usage": plan_usage(session, company), "plans": PLANS, "requested": requested}
+
+
+@router.post("/{slug}/plan-request")
+def request_plan_upgrade(slug: str, payload: PlanRequestInput, user: User = Depends(current_user), session: Session = Depends(get_session)) -> dict[str, str]:
+    """Owner/admin asks the platform operator for a bigger plan (no payment flow yet: the operator applies it)."""
+    company = get_company_context(slug, user, session, "company.edit").company
+    if PLANS[payload.plan]["max_members"] <= PLANS[company.plan]["max_members"]:
+        raise HTTPException(status_code=409, detail="Target plan is not an upgrade")
+    session.add(AuditLog(company_id=company.id, actor_id=user.id, action=f"plan.upgrade_requested:{payload.plan}"))
+    session.commit()
+    return {"requested": payload.plan}
 
 
 @router.get("/{slug}/review-status")

@@ -1,0 +1,18 @@
+{
+  "name": "attendhub",
+  "version": "0.1.0",
+  "private": true,
+  "description": "AttendHub: Hub (Next.js + FastAPI) و موتور حضور و غیاب (Node)",
+  "scripts": {
+    "install:all": "npm --prefix engine ci && npm --prefix hub/frontend ci",
+    "test": "node scripts/test-all.js",
+    "test:engine": "node scripts/test-all.js engine",
+    "test:backend": "node scripts/test-all.js hub-backend",
+    "test:frontend": "node scripts/test-all.js hub-frontend",
+    "build": "npm --prefix hub/frontend run build",
+    "zip": "node scripts/zip.js",
+    "up": "powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1 -WithEngine",
+    "down": "powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1 -Stop",
+    "logs": "powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1 -Logs"
+  }
+}
