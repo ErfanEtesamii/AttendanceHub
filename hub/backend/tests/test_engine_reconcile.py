@@ -37,7 +37,7 @@ def test_chunking_and_payloads():
 
 def test_reconcile_provisions_missing_tenant_then_syncs(monkeypatch):
     eng = FakeEngine(exists=False)
-    session = NS(execute=lambda q: rows(5), get=lambda model, key: None)
+    session = NS(execute=lambda q: rows(5), get=lambda model, key: None, scalars=lambda q: [])
     company = NS(id="c1", slug="acme", status="active", plan="team")
     res = r.reconcile_company(session, eng, company)
     assert res.ok and "provisioned" in res.steps
@@ -66,6 +66,7 @@ def test_platform_approval_marks_dedicated_bot_for_resave(monkeypatch):
 
     class Sess(NS):
         def scalar(self, q): return company
+        def scalars(self, q): return []
         def add(self, row): added.append(row)
         def commit(self): pass
         def get(self, model, key):

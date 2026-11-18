@@ -2,6 +2,7 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { AssistantWidget } from "@/components/assistant-widget";
 import { Icon } from "@/components/ui/icon";
 import { ToastProvider } from "@/components/ui/toast";
 
@@ -125,6 +126,7 @@ export function AppShell({ brandName, brandSub, groups, user, searchPlaceholder 
           <main className="page" id="page" tabIndex={-1} ref={mainRef}>{children}</main>
         </div>
       </div>
+      <AssistantWidget />
       <div id="rail-tip" className={`rail-tip${tip ? " show" : ""}`} role="tooltip" aria-hidden={!tip} style={tip ? { top: tip.top, left: tip.left, transform: "translate(-100%, -50%)" } : undefined}>{tip?.text}</div>
     </ToastProvider>
   );

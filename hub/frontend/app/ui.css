@@ -129,3 +129,19 @@ tbody td { padding-block: calc(var(--space-3) + 2px); }
 .topbar-crumbs a::after { content: "‹"; margin-inline-start: var(--space-2); opacity: .5; }
 .topbar-crumbs b { color: var(--rail-active-text); }
 .page-frame > main { padding: var(--space-2) 0 !important; }
+
+/* ---- راهنمای هوشمند (AssistantWidget) ---- */
+.assist-fab { position: fixed; inset-inline-start: 16px; inset-block-end: 16px; z-index: 60; display: inline-flex; align-items: center; gap: var(--space-2); min-height: 48px; padding: 0 var(--space-4); border-radius: 999px; border: 0; background: var(--accent); color: #fff; font: inherit; font-weight: 600; box-shadow: var(--shadow-2); cursor: pointer; }
+.assist-fab svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.assist-fab:focus-visible, .assist-panel input:focus-visible { outline: 3px solid var(--brand); outline-offset: 2px; }
+.assist-panel { position: fixed; inset-inline-start: 16px; inset-block-end: 76px; z-index: 60; width: min(380px, calc(100vw - 32px)); max-height: min(560px, calc(100vh - 110px)); display: flex; flex-direction: column; background: var(--card); color: var(--text); border: 1px solid var(--border); border-radius: var(--r-md); box-shadow: var(--shadow-2); }
+.assist-panel > header { display: flex; justify-content: space-between; align-items: center; padding: var(--space-3) var(--space-4); border-block-end: 1px solid var(--border); }
+.assist-body { flex: 1; overflow-y: auto; padding: var(--space-3) var(--space-4); display: flex; flex-direction: column; gap: var(--space-3); }
+.assist-msg { padding: var(--space-3); border-radius: var(--r-md); font-size: var(--fs-sm); line-height: 1.9; max-width: 92%; }
+.assist-msg.me { align-self: flex-end; background: var(--accent); color: #fff; }
+.assist-msg.bot { align-self: flex-start; background: var(--card-2); }
+.assist-src { display: flex; flex-direction: column; gap: var(--space-2); margin-block-start: var(--space-2); font-size: var(--fs-xs); }
+.assist-src a { color: var(--brand); font-weight: 600; }
+.assist-form { display: flex; gap: var(--space-2); padding: var(--space-3) var(--space-4); border-block-start: 1px solid var(--border); }
+.assist-form input { flex: 1; min-width: 0; }
+@media (max-width: 520px) { .assist-fab span { display: none; } .assist-fab { padding: 0; width: 48px; justify-content: center; } .assist-panel { inset-inline-start: 8px; inset-inline-end: 8px; width: auto; } }

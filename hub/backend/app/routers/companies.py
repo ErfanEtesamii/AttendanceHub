@@ -7,7 +7,7 @@ import secrets
 from smtplib import SMTPException
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.responses import FileResponse
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
@@ -18,7 +18,7 @@ from app.deps import current_user, get_company_context
 from app.engine import MockEngineClient
 from app import employee_import
 from app.engine_reconcile import policy_payload, reconcile_company
-from app.plans import limits_for, policy_within_limits, remaining_member_slots
+from app.plans import PLANS, company_limits, policy_within_limits, remaining_member_slots
 from app.engine_factory import call_result, get_engine_client, member_payload, push_member, push_status, try_call
 from app.database import get_session
 from app.attendance import haversine_meters, ip_matches_cidr, location_is_allowed
@@ -29,7 +29,9 @@ from app.models import AttendancePolicy, AuditLog, BotConfiguration, Company, Co
 from app.platform_settings import setting_value
 from app.rate_limit import allow_request
 from app.mail import get_invitation_sender
-from app.schemas import PlanRequestInput, EmployeeImportInput, AttendancePolicyTestInput, AttendancePolicyUpdateInput, BotConfigurationInput, BotRotateInput, CompanyCreateInput, CompanyDangerInput, CompanyUpdateInput, DraftCompanyInput, GeofenceInput, HolidayInput, InvitationAcceptInput, InvitationCreateInput, IpRangeInput, MembershipManagerInput, MembershipRoleUpdateInput, MembershipStatusInput, TransferOwnershipInput, WorkCalendarInput
+from app import invitations as inv_svc
+from app.invitations import member_slots, open_invites
+from app.schemas import PlanRequestInput, EmployeeImportInput, AttendancePolicyTestInput, AttendancePolicyUpdateInput, BotConfigurationInput, BotRotateInput, CompanyCreateInput, CompanyDangerInput, CompanyUpdateInput, DraftCompanyInput, GeofenceInput, HolidayInput, InvitationAcceptInput, InvitationAcceptNewInput, InvitationBulkInput, InvitationCreateInput, IpRangeInput, MembershipManagerInput, MembershipRoleUpdateInput, MembershipStatusInput, TransferOwnershipInput, WorkCalendarInput
 from app.security import new_refresh_token, token_digest, verify_password
 
 router = APIRouter(prefix="/api/v1/companies", tags=["companies"])
@@ -128,9 +130,9 @@ def engine_status(company_id: UUID, settings: Settings) -> str:
 
 
 def plan_usage(session: Session, company: Company) -> dict:
-    lim = limits_for(company.plan)
+    lim = company_limits(company)
     members = session.scalar(select(func.count()).select_from(Membership).where(Membership.company_id == company.id, Membership.status == "active")) or 0
-    pending = session.scalar(select(func.count()).select_from(Invitation).where(Invitation.company_id == company.id, Invitation.accepted_at.is_(None), Invitation.expires_at > datetime.now(timezone.utc))) or 0
+    pending = inv_svc.open_invite_count(session, company.id)
     ranges = session.scalar(select(func.count()).select_from(PolicyIpRange).where(PolicyIpRange.company_id == company.id)) or 0
     fences = session.scalar(select(func.count()).select_from(PolicyGeofence).where(PolicyGeofence.company_id == company.id)) or 0
     return {"members": {"used": members + pending, "max": lim["max_members"]}, "ip_ranges": {"used": ranges, "max": lim["max_ip_ranges"]}, "geofences": {"used": fences, "max": lim["max_geofences"]}}
@@ -142,20 +144,22 @@ def company_overview(slug: str, user: User = Depends(current_user), session: Ses
     policy = session.get(AttendancePolicy, company.id)
     bot = session.get(BotConfiguration, company.id)
     member_count = session.scalar(select(func.count()).select_from(Membership).where(Membership.company_id == company.id, Membership.status == "active"))
-    invited = session.scalar(select(func.count()).select_from(Invitation).where(Invitation.company_id == company.id))
+    invited = session.scalar(select(func.count()).select_from(Invitation).where(Invitation.company_id == company.id, Invitation.status != "revoked"))
+    connected = session.scalar(select(func.count()).select_from(Membership).join(TelegramIdentity, TelegramIdentity.user_id == Membership.user_id).where(Membership.company_id == company.id, Membership.status == "active")) or 0
+    failed_invites = session.scalar(select(func.count()).select_from(open_invites(company.id).where(Invitation.delivery_status == "failed").subquery())) or 0
     policy_tested = session.scalar(select(AuditLog.id).where(AuditLog.company_id == company.id, AuditLog.action == "attendance_policy.tested").limit(1)) is not None
-    return {"name": company.name, "status": company.status, "member_count": member_count or 0, "attendance_mode": policy.mode if policy else "not_configured", "bot_configured": bot is not None and bot.status == "ready", "first_member_invited": bool(invited or (member_count or 0) > 1), "policy_tested": policy_tested, "engine_status": engine_status(company.id, settings), "plan": company.plan, "usage": plan_usage(session, company)}
+    return {"name": company.name, "status": company.status, "member_count": member_count or 0, "attendance_mode": policy.mode if policy else "not_configured", "bot_configured": bot is not None and bot.status == "ready", "first_member_invited": bool(invited or (member_count or 0) > 1), "policy_tested": policy_tested, "engine_status": engine_status(company.id, settings), "plan": company.plan, "usage": plan_usage(session, company), "invitations_failed": failed_invites, "members_connected": connected}
 
 
 @router.get("/{slug}/plan")
 def company_plan(slug: str, user: User = Depends(current_user), session: Session = Depends(get_session)) -> dict:
     """Current plan, usage and the plan table, plus whether an upgrade request is already waiting."""
-    company = get_company_context(slug, user, session, "company.read").company
+    company = get_company_context(slug, user, session, "company.edit").company
     pending = session.scalar(select(AuditLog.action).where(AuditLog.company_id == company.id, AuditLog.action.like("plan.upgrade_requested:%")).order_by(AuditLog.created_at.desc()).limit(1))
     requested = pending.split(":", 1)[1] if pending else None
     if requested == company.plan or requested not in PLANS or PLANS[requested]["max_members"] <= PLANS[company.plan]["max_members"]:
         requested = None
-    return {"plan": company.plan, "usage": plan_usage(session, company), "plans": PLANS, "requested": requested}
+    return {"plan": company.plan, "usage": plan_usage(session, company), "plans": PLANS, "requested": requested, "custom_limits": bool(company.limit_overrides)}
 
 
 @router.post("/{slug}/plan-request")
@@ -164,6 +168,9 @@ def request_plan_upgrade(slug: str, payload: PlanRequestInput, user: User = Depe
     company = get_company_context(slug, user, session, "company.edit").company
     if PLANS[payload.plan]["max_members"] <= PLANS[company.plan]["max_members"]:
         raise HTTPException(status_code=409, detail="Target plan is not an upgrade")
+    last = session.scalar(select(AuditLog.action).where(AuditLog.company_id == company.id, AuditLog.action.like("plan.upgrade_requested:%")).order_by(AuditLog.created_at.desc()).limit(1))
+    if last == f"plan.upgrade_requested:{payload.plan}":
+        return {"requested": payload.plan}  # idempotent: the same request is already waiting
     session.add(AuditLog(company_id=company.id, actor_id=user.id, action=f"plan.upgrade_requested:{payload.plan}"))
     session.commit()
     return {"requested": payload.plan}
@@ -186,6 +193,11 @@ def company_review_status(slug: str, user: User = Depends(current_user), session
 
 @router.post("", status_code=status.HTTP_201_CREATED)
 def create_company(payload: CompanyCreateInput, user: User = Depends(current_user), session: Session = Depends(get_session), settings: Settings = Depends(get_settings)) -> dict[str, str]:
+    # §5: no company without BOTH a verified email (code) and a verified mobile number (SMS). Enforced here, not only in the UI.
+    if not user.email_verified:
+        raise HTTPException(status_code=403, detail="email_verification_required")
+    if user.phone_verified_at is None or not user.phone:
+        raise HTTPException(status_code=403, detail="phone_verification_required")
     if is_reserved_slug(payload.slug):
         raise HTTPException(status_code=422, detail="Reserved company slug")
     ranges, geofences = policy_entries(payload)
@@ -280,7 +292,7 @@ def create_company(payload: CompanyCreateInput, user: User = Depends(current_use
             engine.provision_company, str(company.id), company.slug, member_payload(user, "owner"),
             settings=policy_payload(session, company).get("settings") or {},
             location_policy=policy_payload(session, company).get("location_policy"),
-            plan_limits=limits_for(company.plan),
+            plan_limits=company_limits(company),
             bot={"mode": "dedicated", "token": payload.dedicated_token, "webhook_secret": dedicated_secret} if dedicated_secret else {"mode": "shared"},
         )
         session.add(AuditLog(company_id=company.id, actor_id=user.id, action="engine.provisioned" if provisioned else "engine.provision_failed"))
@@ -302,7 +314,7 @@ def retry_engine_provision(slug: str, user: User = Depends(current_user), sessio
     if engine is None:
         raise HTTPException(status_code=503, detail="Engine not configured")
     policy = session.get(AttendancePolicy, ctx.company.id)
-    ok = try_call(engine.provision_company, str(ctx.company.id), ctx.company.slug, member_payload(user, ctx.membership.role), settings=policy_payload(session, ctx.company).get("settings") or {}, location_policy=policy_payload(session, ctx.company).get("location_policy"), plan_limits=limits_for(ctx.company.plan))
+    ok = try_call(engine.provision_company, str(ctx.company.id), ctx.company.slug, member_payload(user, ctx.membership.role), settings=policy_payload(session, ctx.company).get("settings") or {}, location_policy=policy_payload(session, ctx.company).get("location_policy"), plan_limits=company_limits(ctx.company))
     session.add(AuditLog(company_id=ctx.company.id, actor_id=user.id, action="engine.provisioned" if ok else "engine.provision_failed"))
     session.commit()
     if not ok:
@@ -327,16 +339,19 @@ def resync_engine(slug: str, user: User = Depends(current_user), session: Sessio
 
 @router.post("/{slug}/panel-link")
 def panel_link(slug: str, user: User = Depends(current_user), session: Session = Depends(get_session), settings: Settings = Depends(get_settings)) -> dict[str, str]:
-    """One-time SSO URL (token in the fragment, <=60s) for the attendance admin panel. Employees have no company.read, so they get 404."""
-    ctx = get_company_context(slug, user, session, "company.read")
+    """One-time SSO URL (token in the fragment, <=60s) for the attendance panel of the caller's own role
+    (owner/admin/hr/manager/employee: the engine shows each role only its own sections). The platform owner enters any company as engine admin."""
+    ctx = get_company_context(slug, user, session, "panel.enter")
     engine = get_engine_client(settings)
     if engine is None:
         raise HTTPException(status_code=503, detail="Engine not configured")
+    if ctx.membership.id is None and not push_member(settings, ctx.company.id, user, "admin", True):  # platform owner: make sure the engine knows him as admin
+        raise HTTPException(status_code=502, detail="Engine unavailable")
     try:
         url = engine.sso_url(ctx.company.slug, str(ctx.company.id), str(user.id))
     except ValueError:
         raise HTTPException(status_code=503, detail="Engine SSO not configured")
-    session.add(AuditLog(company_id=ctx.company.id, actor_id=user.id, action="engine.panel_link_issued"))
+    session.add(AuditLog(company_id=ctx.company.id, actor_id=user.id, action="platform.panel_entered" if ctx.membership.id is None else "engine.panel_link_issued"))
     session.commit()
     return {"url": url}
 
@@ -517,7 +532,7 @@ def get_attendance_policy(slug: str, user: User = Depends(current_user), session
 def update_attendance_policy(slug: str, payload: AttendancePolicyUpdateInput, user: User = Depends(current_user), session: Session = Depends(get_session), settings: Settings = Depends(get_settings)) -> dict[str, str]:
     company = get_company_context(slug, user, session, "policy.edit").company
     ranges, geofences = policy_entries(payload)
-    if policy_within_limits(company.plan, len(ranges), len(geofences)):
+    if policy_within_limits(company.plan, len(ranges), len(geofences), company.limit_overrides):
         raise HTTPException(status_code=403, detail="Plan limit reached")
     policy = session.get(AttendancePolicy, company.id)
     if policy is None: raise HTTPException(status_code=404, detail="Policy not found")
@@ -630,33 +645,67 @@ def update_member_status(slug: str, member_id: str, payload: MembershipStatusInp
     return {"id": str(membership.id), "status": membership.status}
 
 
-@router.post("/{slug}/invitations", status_code=status.HTTP_201_CREATED)
-def create_invitation(slug: str, payload: InvitationCreateInput, user: User = Depends(current_user), session: Session = Depends(get_session), settings: Settings = Depends(get_settings)) -> dict[str, str]:
+def _invite_context(slug: str, user: User, session: Session, role: str, manager_member_id: str | None):
+    """Shared checks for creating invitations: permission, role ceiling, tenant-scoped manager."""
     context = get_company_context(slug, user, session, "members.invite")
-    company = context.company
-    if ROLE_RANK[payload.role] > ROLE_RANK[context.membership.role]:
+    if ROLE_RANK[role] > ROLE_RANK[context.membership.role]:
         raise HTTPException(status_code=403, detail="Cannot invite a higher role")
-    if member_slots(session, company) < 1:
-        raise HTTPException(status_code=403, detail="Plan member limit reached")
-    token = new_refresh_token()
-    invitation = Invitation(company_id=company.id, email=str(payload.email).lower(), role=payload.role, token_hash=token_digest(token), expires_at=datetime.now(timezone.utc) + timedelta(days=7))
+    manager_id = None
+    if manager_member_id:
+        mgr = session.scalar(select(Membership).where(Membership.id == resource_id(manager_member_id), Membership.company_id == context.company.id, Membership.status == "active"))
+        if mgr is None:
+            raise HTTPException(status_code=422, detail="Manager not found in this company")
+        manager_id = mgr.id
+    return context, manager_id
+
+
+def _guard_invite_rate(session: Session, company: Company, count: int) -> None:
+    # 100 invitations per company per hour (counts each row, so bulk cannot bypass it)
+    for _ in range(count):
+        if not allow_request(session, f"invite:{company.id}", 100, 3600):
+            raise HTTPException(status_code=429, detail="Too many invitations")
+
+
+@router.post("/{slug}/invitations", status_code=status.HTTP_201_CREATED)
+def create_invitation(slug: str, payload: InvitationCreateInput, user: User = Depends(current_user), session: Session = Depends(get_session), settings: Settings = Depends(get_settings)) -> dict:
+    context, manager_id = _invite_context(slug, user, session, payload.role, payload.manager_member_id)
+    company = context.company
+    _guard_invite_rate(session, company, 1)
     try:
         sender = get_invitation_sender(settings)
-        session.add(invitation)
-        session.flush()
-        sender.send(invitation.email, f"{settings.app_public_url}/dashboard/invitations?token={token}")
-        session.add(AuditLog(company_id=company.id, actor_id=user.id, action="invitation.created"))
-        session.commit()
-    except (RuntimeError, OSError, SMTPException):
-        session.rollback()
+    except RuntimeError:
         raise HTTPException(status_code=503, detail="Invitation email is unavailable")
-    return {"status": "created"}
+    row, _ = inv_svc.create_one(session, company=company, inviter=user, sender=sender, settings=settings, email=str(payload.email), role=payload.role, department=payload.department, manager_membership_id=manager_id, slots_left=member_slots(session, company))
+    if row["status"] == "skipped":
+        code = {"plan_limit": 403, "already_member": 409, "already_invited": 409}.get(row["reason"], 422)
+        raise HTTPException(status_code=code, detail=row["reason"])
+    session.add(AuditLog(company_id=company.id, actor_id=user.id, action="invitation.created"))
+    session.commit()
+    return {"status": "created", "delivery": row["status"]}
 
 
-def member_slots(session: Session, company: Company) -> int:
-    active = session.scalar(select(func.count()).select_from(Membership).where(Membership.company_id == company.id, Membership.status == "active")) or 0
-    pending = session.scalar(select(func.count()).select_from(Invitation).where(Invitation.company_id == company.id, Invitation.accepted_at.is_(None), Invitation.expires_at > datetime.now(timezone.utc))) or 0
-    return remaining_member_slots(company.plan, active, pending)
+@router.post("/{slug}/invitations/bulk")
+def create_invitations_bulk(slug: str, payload: InvitationBulkInput, user: User = Depends(current_user), session: Session = Depends(get_session), settings: Settings = Depends(get_settings)) -> dict:
+    """Invites many emails at once. Rows are independent; every row reports sent / failed / skipped(reason)."""
+    context, manager_id = _invite_context(slug, user, session, payload.role, payload.manager_member_id)
+    company = context.company
+    emails = list(dict.fromkeys(e.strip().lower() for e in payload.emails if e.strip()))
+    if not emails:
+        raise HTTPException(status_code=422, detail="No emails")
+    _guard_invite_rate(session, company, len(emails))
+    try:
+        sender = get_invitation_sender(settings)
+    except RuntimeError:
+        raise HTTPException(status_code=503, detail="Invitation email is unavailable")
+    slots = member_slots(session, company)
+    results = []
+    for email in emails:
+        row, slots = inv_svc.create_one(session, company=company, inviter=user, sender=sender, settings=settings, email=email, role=payload.role, department=payload.department, manager_membership_id=manager_id, slots_left=slots)
+        results.append(row)
+    session.add(AuditLog(company_id=company.id, actor_id=user.id, action="invitation.bulk_created"))
+    session.commit()
+    count = lambda st: sum(1 for r in results if r["status"] == st)  # noqa: E731
+    return {"results": results, "sent": count("sent"), "failed": count("failed"), "skipped": count("skipped"), "plan": company.plan, "remaining_slots": slots}
 
 
 def import_context(slug: str, payload: EmployeeImportInput, user: User, session: Session):
@@ -665,7 +714,7 @@ def import_context(slug: str, payload: EmployeeImportInput, user: User, session:
     caller_rank = ROLE_RANK[context.membership.role]
     allowed = tuple(r for r in employee_import.ROLES if ROLE_RANK[r] <= caller_rank)
     member_emails = set(session.scalars(select(User.email).join(Membership, Membership.user_id == User.id).where(Membership.company_id == company.id)))
-    pending_emails = set(session.scalars(select(Invitation.email).where(Invitation.company_id == company.id, Invitation.accepted_at.is_(None), Invitation.expires_at > datetime.now(timezone.utc))))
+    pending_emails = set(session.scalars(open_invites(company.id).with_only_columns(Invitation.email)))
     try:
         if payload.xlsx_base64:
             import base64, binascii
@@ -703,21 +752,20 @@ def commit_employee_import(slug: str, payload: EmployeeImportInput, user: User =
     context, parsed = import_context(slug, payload, user, session)
     if not allow_request(session, f"import:{context.company.id}", 5, 3600):
         raise HTTPException(status_code=429, detail="Too many imports")
-    sender = get_invitation_sender(settings)
+    try:
+        sender = get_invitation_sender(settings)
+    except RuntimeError:
+        raise HTTPException(status_code=503, detail="Invitation email is unavailable")
     created, failed = 0, []
+    slots = member_slots(session, context.company)
     for row in parsed["rows"]:
         if row["error"] is not None:
             continue
-        token = new_refresh_token()
-        invitation = Invitation(company_id=context.company.id, email=row["email"], role=row["role"], token_hash=token_digest(token), expires_at=datetime.now(timezone.utc) + timedelta(days=7))
-        try:
-            session.add(invitation)
-            session.flush()
-            sender.send(invitation.email, f"{settings.app_public_url}/dashboard/invitations?token={token}")
-            session.commit()
+        result, slots = inv_svc.create_one(session, company=context.company, inviter=user, sender=sender, settings=settings, email=row["email"], role=row["role"], department=None, manager_membership_id=None, slots_left=slots)
+        if result["status"] == "sent":
             created += 1
-        except (RuntimeError, OSError, SMTPException):
-            session.rollback()
+        elif result["status"] == "failed":
+            created += 1  # row exists and is visible as «ارسال نشد»; the line is reported so the owner is told
             failed.append(row["line"])
     session.add(AuditLog(company_id=context.company.id, actor_id=user.id, action="members.imported"))
     session.commit()
@@ -725,42 +773,133 @@ def commit_employee_import(slug: str, payload: EmployeeImportInput, user: User =
 
 
 @router.get("/{slug}/invitations")
-def list_invitations(slug: str, user: User = Depends(current_user), session: Session = Depends(get_session)) -> list[dict[str, str | None]]:
+def list_invitations(slug: str, user: User = Depends(current_user), session: Session = Depends(get_session)) -> list[dict]:
     company = get_company_context(slug, user, session, "members.invite").company
-    invitations = session.scalars(select(Invitation).where(Invitation.company_id == company.id).order_by(Invitation.expires_at.desc())).all()
-    return [{"id": str(item.id), "email": item.email, "role": item.role, "expires_at": item.expires_at.isoformat(), "accepted_at": item.accepted_at.isoformat() if item.accepted_at else None} for item in invitations]
+    rows = session.execute(select(Invitation, User.name).outerjoin(User, User.id == Invitation.invited_by).where(Invitation.company_id == company.id).order_by(Invitation.created_at.desc()).limit(500)).all()
+    return [
+        {"id": str(i.id), "email": i.email, "role": i.role, "status": inv_svc.effective_status(i), "delivery_status": i.delivery_status, "department": i.department,
+         "expires_at": i.expires_at.isoformat(), "accepted_at": i.accepted_at.isoformat() if i.accepted_at else None, "last_sent_at": i.last_sent_at.isoformat() if i.last_sent_at else None,
+         "send_count": i.send_count, "invited_by": inviter}
+        for i, inviter in rows
+    ]
 
 
 @router.delete("/{slug}/invitations/{invitation_id}", status_code=status.HTTP_204_NO_CONTENT)
 def revoke_invitation(slug: str, invitation_id: str, user: User = Depends(current_user), session: Session = Depends(get_session)) -> None:
     company = get_company_context(slug, user, session, "members.invite").company
-    invitation = session.scalar(select(Invitation).where(Invitation.id == resource_id(invitation_id), Invitation.company_id == company.id, Invitation.accepted_at.is_(None)))
+    invitation = session.scalar(select(Invitation).where(Invitation.id == resource_id(invitation_id), Invitation.company_id == company.id, Invitation.status == "pending").with_for_update())
     if invitation is None:
         raise HTTPException(status_code=404, detail="Invitation not found")
-    session.delete(invitation)
+    invitation.status, invitation.revoked_at = "revoked", inv_svc.now_utc()
     session.add(AuditLog(company_id=company.id, actor_id=user.id, action="invitation.revoked"))
     session.commit()
 
 
-@router.post("/invitations/accept")
-def accept_invitation(payload: InvitationAcceptInput, user: User = Depends(current_user), session: Session = Depends(get_session), settings: Settings = Depends(get_settings)) -> dict[str, str]:
-    invitation = session.scalar(select(Invitation).where(Invitation.token_hash == token_digest(payload.token), Invitation.accepted_at.is_(None)).with_for_update())
-    now = datetime.now(timezone.utc)
-    if invitation is None or invitation.expires_at < now or invitation.email != user.email:
+@router.post("/{slug}/invitations/{invitation_id}/resend")
+def resend_invitation(slug: str, invitation_id: str, user: User = Depends(current_user), session: Session = Depends(get_session), settings: Settings = Depends(get_settings)) -> dict:
+    """New token (the old link stops working) + new 7-day expiry. Limited to 60 s apart and 5 per hour per invitation."""
+    context = get_company_context(slug, user, session, "members.invite")
+    company = context.company
+    invitation = session.scalar(select(Invitation).where(Invitation.id == resource_id(invitation_id), Invitation.company_id == company.id, Invitation.status == "pending").with_for_update())
+    if invitation is None:
         raise HTTPException(status_code=404, detail="Invitation not found")
+    if ROLE_RANK[invitation.role] > ROLE_RANK[context.membership.role]:
+        raise HTTPException(status_code=403, detail="Cannot invite a higher role")
+    if invitation.last_sent_at and inv_svc.now_utc() - invitation.last_sent_at < inv_svc.RESEND_COOLDOWN:
+        raise HTTPException(status_code=429, detail="Resend cooldown")
+    if not allow_request(session, f"invite-resend:{invitation.id}", 5, 3600):
+        raise HTTPException(status_code=429, detail="Too many resends")
+    try:
+        sender = get_invitation_sender(settings)
+    except RuntimeError:
+        raise HTTPException(status_code=503, detail="Invitation email is unavailable")
+    token = new_refresh_token()
+    invitation.token_hash, invitation.expires_at, invitation.send_count = token_digest(token), inv_svc.now_utc() + inv_svc.INVITE_TTL, invitation.send_count + 1
+    ok = inv_svc.deliver(sender, invitation, token, settings, company_name=company.name, inviter_name=user.name)
+    session.add(AuditLog(company_id=company.id, actor_id=user.id, action="invitation.resent"))
+    session.commit()
+    return {"delivery": "sent" if ok else "failed"}
+
+
+def _join(session: Session, settings: Settings, invitation: Invitation, user: User) -> str:
+    """Creates/reactivates the membership for an accepted invitation, marks it accepted, syncs to the engine. Caller verified token+email."""
+    now = inv_svc.now_utc()
     existing = session.scalar(select(Membership).where(Membership.company_id == invitation.company_id, Membership.user_id == user.id))
-    if not user.email_verified:
-        raise HTTPException(status_code=403, detail="Verified email required")
+    manager = session.get(Membership, invitation.manager_membership_id) if invitation.manager_membership_id else None
+    manager_id = manager.id if manager is not None and manager.company_id == invitation.company_id and manager.status == "active" else None
     if existing is None:
-        session.add(Membership(company_id=invitation.company_id, user_id=user.id, role=invitation.role))
+        session.add(Membership(company_id=invitation.company_id, user_id=user.id, role=invitation.role, manager_id=manager_id))
     elif existing.status != "active":
         existing.status = "active"
-    invitation.accepted_at = now; session.add(AuditLog(company_id=invitation.company_id, actor_id=user.id, action="invitation.accepted")); session.commit()
+    invitation.status, invitation.accepted_at = "accepted", now
+    session.add(AuditLog(company_id=invitation.company_id, actor_id=user.id, action="invitation.accepted"))
+    session.commit()
     company = session.get(Company, invitation.company_id)
     joined = session.scalar(select(Membership).where(Membership.company_id == company.id, Membership.user_id == user.id))
     if joined is not None:
-        push_member(settings, company.id, user, joined.role, True)
-    return {"status": "accepted", "slug": company.slug}
+        mgr_user = session.get(User, manager.user_id) if manager_id and manager is not None else None
+        push_member(settings, company.id, user, joined.role, True, department=invitation.department, manager_user=mgr_user)
+    return company.slug
+
+
+def _open_invitation_by_token(session: Session, token: str, lock: bool = False) -> Invitation | None:
+    query = select(Invitation).where(Invitation.token_hash == token_digest(token), Invitation.status == "pending", Invitation.accepted_at.is_(None), Invitation.expires_at > inv_svc.now_utc())
+    return session.scalar(query.with_for_update() if lock else query)
+
+
+@router.get("/invitations/preview")
+def preview_invitation(token: str, request: Request, session: Session = Depends(get_session)) -> dict:
+    """Public. Lets the invitation page show company, inviter and whether the person already has an account. Same 404 for any bad token."""
+    from app.routers.auth import check_auth_rate_limit
+
+    check_auth_rate_limit(request, session)
+    if not 32 <= len(token) <= 256:
+        raise HTTPException(status_code=404, detail="Invitation not found")
+    invitation = _open_invitation_by_token(session, token)
+    if invitation is None:
+        raise HTTPException(status_code=404, detail="Invitation not found")
+    company = session.get(Company, invitation.company_id)
+    inviter = session.get(User, invitation.invited_by) if invitation.invited_by else None
+    has_account = session.scalar(select(User.id).where(func.lower(User.email) == invitation.email.lower())) is not None
+    return {"company_name": company.name, "inviter_name": inviter.name if inviter else None, "role": invitation.role, "email": invitation.email, "expires_at": invitation.expires_at.isoformat(), "has_account": has_account}
+
+
+@router.post("/invitations/accept")
+def accept_invitation(payload: InvitationAcceptInput, user: User = Depends(current_user), session: Session = Depends(get_session), settings: Settings = Depends(get_settings)) -> dict[str, str]:
+    invitation = _open_invitation_by_token(session, payload.token, lock=True)
+    if invitation is None or invitation.email.lower() != user.email.lower():
+        raise HTTPException(status_code=404, detail="Invitation not found")
+    if not user.email_verified:
+        raise HTTPException(status_code=403, detail="Verified email required")
+    slug = _join(session, settings, invitation, user)
+    return {"status": "accepted", "slug": slug}
+
+
+@router.post("/invitations/accept-new", status_code=status.HTTP_201_CREATED)
+def accept_invitation_new_account(payload: InvitationAcceptNewInput, response: Response, request: Request, session: Session = Depends(get_session), settings: Settings = Depends(get_settings)) -> dict[str, str]:
+    """Public. The invited email is locked to the invitation (receiving the link proves ownership ⇒ email_verified).
+    Creates the account + membership in one step, syncs the member to the engine and signs the person in."""
+    from app.routers.auth import check_auth_rate_limit, set_session
+    from app.security import hash_password, is_strong_password
+
+    check_auth_rate_limit(request, session)
+    invitation = _open_invitation_by_token(session, payload.token, lock=True)
+    if invitation is None:
+        raise HTTPException(status_code=404, detail="Invitation not found")
+    if session.scalar(select(User.id).where(func.lower(User.email) == invitation.email.lower())) is not None:
+        raise HTTPException(status_code=409, detail="Account exists")
+    if not is_strong_password(payload.password):
+        raise HTTPException(status_code=422, detail="Weak password")
+    user = User(email=invitation.email.lower(), name=payload.name.strip(), password_hash=hash_password(payload.password), email_verified=True)
+    session.add(user)
+    try:
+        session.flush()
+    except IntegrityError:
+        session.rollback()
+        raise HTTPException(status_code=409, detail="Account exists")
+    slug = _join(session, settings, invitation, user)
+    set_session(response, user, session, settings)
+    return {"status": "accepted", "slug": slug}
 
 
 @router.patch("/{slug}/members/id/{member_id}/role")

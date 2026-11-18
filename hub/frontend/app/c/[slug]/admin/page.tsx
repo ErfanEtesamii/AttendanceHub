@@ -7,7 +7,7 @@ import { Badge, Card, ErrorState, PageHeader, Skeleton, Stat } from "@/component
 import { useToast } from "@/components/ui/toast";
 
 type Usage = Record<string, { used: number; max: number }>;
-type Overview = { name: string; status: string; member_count: number; attendance_mode: string; bot_configured: boolean; first_member_invited: boolean; policy_tested: boolean; engine_status: string; plan?: string; usage?: Usage };
+type Overview = { name: string; status: string; member_count: number; attendance_mode: string; bot_configured: boolean; first_member_invited: boolean; policy_tested: boolean; engine_status: string; plan?: string; usage?: Usage; invitations_failed?: number; members_connected?: number };
 
 const MODE_FA: Record<string, string> = { ip: "بر پایه IP", location: "بر پایه لوکیشن", ip_or_location: "IP یا لوکیشن", ip_and_location: "IP و لوکیشن", not_configured: "تنظیم نشده" };
 const USAGE_LABEL: Record<string, string> = { members: "اعضا و دعوت‌های فعال", ip_ranges: "رنج‌های IP", geofences: "محدوده‌های جغرافیایی" };
@@ -53,13 +53,19 @@ export default function CompanyAdminPage({ params }: { params: Promise<{ slug: s
 
   const base = `/c/${encodeURIComponent(slug)}/admin`;
   const engineOk = data.engine_status === "active";
-  const steps: [boolean, string, string, string][] = [
-    [data.bot_configured, "بات تلگرام آماده است", `${base}/bot`, "راه‌اندازی بات"],
-    [data.first_member_invited, "اولین عضو دعوت شده است", `${base}/invitations`, "دعوت عضو"],
-    [data.policy_tested, "سیاست حضور آزمایش شده است", `${base}/attendance-policy`, "آزمایش سیاست"],
-    [engineOk, "موتور حضور و غیاب متصل است", "", ""],
+  const pendingReview = data.status === "pending_review";
+  type Step = { ok: boolean; label: string; why: string; href?: string; cta?: string; problem?: string };
+  const steps: Step[] = [
+    { ok: !pendingReview, label: "تأیید شرکت", why: "شرکت‌های جدید ممکن است ابتدا توسط تیم پلتفرم بازبینی شوند.", problem: pendingReview ? "شرکت شما در صف بازبینی است (معمولاً کمتر از یک روز کاری). تا آن زمان بقیه‌ی مراحل قفل است؛ نیازی به اقدام شما نیست." : undefined },
+    { ok: data.attendance_mode !== "not_configured" && data.policy_tested, label: "روش حضور تنظیم و آزمایش شود", why: "تعیین می‌کند کارمند از کجا می‌تواند ورود بزند (IP یا مکان).", href: `${base}/attendance-policy`, cta: "تنظیم و آزمایش" },
+    { ok: data.bot_configured, label: "بات تلگرام/بله وصل شود", why: "کارمندان حضورشان را از طریق بات ثبت می‌کنند.", href: `${base}/bot`, cta: "راه‌اندازی بات" },
+    { ok: data.first_member_invited || data.member_count > 1, label: "کارمندان اضافه شوند", why: "با ایمیل دعوت کنید یا فایل اکسل/CSV را وارد کنید.", href: `${base}/invitations`, cta: "دعوت کارمند", problem: data.invitations_failed ? `ایمیل ${data.invitations_failed.toLocaleString("fa-IR")} دعوت ارسال نشده؛ تنظیمات ایمیل را بررسی و «ارسال مجدد» را بزنید.` : undefined },
+    { ok: engineOk, label: "پنل حضور و غیاب آماده شود", why: "پنل مدیریتی روی موتور حضور اجرا می‌شود و حساب مالک شما در آن ساخته می‌شود.", problem: !engineOk ? (data.engine_status === "suspended" ? "پنل معلق است؛ با پشتیبانی پلتفرم تماس بگیرید." : "پنل هنوز متصل نیست. «همگام‌سازی مجدد» را بزنید؛ اگر ماند، موتور حضور (install -WithEngine) را بررسی کنید.") : undefined },
+    { ok: (data.members_connected ?? 0) > 0, label: "لینک شروع برای کارمندان ارسال شود", why: "هر کارمند لینک بات را باز می‌کند و حسابش متصل می‌شود؛ وقتی اولین نفر وصل شد این مرحله کامل می‌شود.", href: `${base}/bot`, cta: "دریافت لینک و QR" },
   ];
-  const done = steps.filter((s) => s[0]).length;
+  const done = steps.filter((s) => s.ok).length;
+  const next = steps.find((s) => !s.ok);
+  const allDone = done === steps.length;
 
   return (
     <>
@@ -77,15 +83,32 @@ export default function CompanyAdminPage({ params }: { params: Promise<{ slug: s
       </div>
 
       <div className="grid-2">
-        <Card title={`چک‌لیست راه‌اندازی (${done.toLocaleString("fa-IR")} از ${steps.length.toLocaleString("fa-IR")})`} primary={done < steps.length}>
+        <Card title={`راه‌اندازی (${done.toLocaleString("fa-IR")} از ${steps.length.toLocaleString("fa-IR")})`} primary={!allDone}>
           <div className="stack">
-            <div className="range-bar" role="progressbar" aria-valuenow={done} aria-valuemax={steps.length} aria-label="پیشرفت راه‌اندازی" style={{ height: 8, borderRadius: 8, background: "var(--card-2)", overflow: "hidden" }}><div style={{ width: `${(done / steps.length) * 100}%`, height: "100%", background: "var(--accent)" }} /></div>
-            {steps.map(([ok, label, href, cta]) => (
-              <div key={label} className="header-actions" style={{ justifyContent: "space-between", alignItems: "center" }}>
-                <span><Badge tone={ok ? "green" : "orange"} dot>{ok ? "انجام شد" : "در انتظار"}</Badge> {label}</span>
-                {!ok && href ? <Link className="btn ghost small" href={href}>{cta}</Link> : null}
+            <div role="progressbar" aria-valuenow={done} aria-valuemin={0} aria-valuemax={steps.length} aria-label="پیشرفت راه‌اندازی" style={{ height: 8, borderRadius: 8, background: "var(--card-2)", overflow: "hidden" }}><div style={{ width: `${(done / steps.length) * 100}%`, height: "100%", background: "var(--accent)" }} /></div>
+            {next && (
+              <div className="card" style={{ padding: 14 }}>
+                <b>گام بعدی: {next.label}</b>
+                <div className="muted">{next.why}</div>
+                {next.problem && <p className="form-msg err" role="alert">{next.problem}</p>}
+                <div className="header-actions" style={{ marginTop: 8 }}>
+                  {next.href && <Link className="btn primary" href={next.href}>{next.cta}</Link>}
+                  {next.label.startsWith("پنل") && !engineOk && <button type="button" className="btn primary" disabled={busy !== null} onClick={sync}>همگام‌سازی مجدد</button>}
+                  {next.label.startsWith("پنل") && engineOk && <button type="button" className="btn primary" disabled={busy !== null} onClick={openPanel}>ورود به پنل</button>}
+                </div>
+              </div>
+            )}
+            {steps.map((st, i) => (
+              <div key={st.label} className="header-actions" style={{ justifyContent: "space-between", alignItems: "center" }}>
+                <span><Badge tone={st.ok ? "green" : st.problem ? "red" : "orange"} dot>{st.ok ? "انجام شد" : st.problem ? "نیازمند اقدام" : "در انتظار"}</Badge> {(i + 1).toLocaleString("fa-IR")}. {st.label}</span>
               </div>
             ))}
+            {allDone && (
+              <div role="status"><b>🎉 راه‌اندازی کامل شد.</b>
+                <div className="muted">بعدش: در پنل حضور و غیاب شیفت‌ها و تعطیلات را تعریف کنید و گزارش‌ها را ببینید.</div>
+                <div className="header-actions" style={{ marginTop: 8 }}><button type="button" className="btn primary" onClick={openPanel}>ورود به پنل</button></div>
+              </div>
+            )}
           </div>
         </Card>
 

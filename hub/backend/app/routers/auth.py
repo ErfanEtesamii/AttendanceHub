@@ -58,6 +58,10 @@ def issue_otp(email: str, purpose: str, session: Session, settings: Settings) ->
     if len(recent) >= 5:
         session.commit()
         return
+    day_count = session.scalar(select(func.count()).select_from(OtpChallenge).where(OtpChallenge.email == email, OtpChallenge.created_at >= now - timedelta(days=1))) or 0
+    if day_count >= 15:  # daily cap per address (hourly cap above is 5)
+        session.commit()
+        return
     if recent and recent[0].created_at >= now - timedelta(seconds=60):
         session.commit()
         return
@@ -91,6 +95,16 @@ def register(payload: RegisterInput, response: Response, request: Request, sessi
     return {"status": "verification_required"}
 
 
+def promote_platform_owner(user: User, settings: Settings) -> bool:
+    """PLATFORM_OWNER_EMAIL → platform owner, only for a VERIFIED email (mailbox ownership proven by the OTP), so a stranger
+    who merely registers that address first cannot take the role. Returns True when the role was just granted."""
+    wanted = (settings.platform_owner_email or "").strip().lower()
+    if wanted and user.email_verified and user.email.lower() == wanted and user.platform_role != "platform_admin":
+        user.platform_role = "platform_admin"
+        return True
+    return False
+
+
 @router.post("/login")
 def login(payload: LoginInput, response: Response, request: Request, session: Session = Depends(get_session), settings: Settings = Depends(get_settings)) -> dict[str, str]:
     check_auth_rate_limit(request, session, payload.identifier)
@@ -102,8 +116,10 @@ def login(payload: LoginInput, response: Response, request: Request, session: Se
         issue_otp(user.email, "login_2fa", session, settings)
         response.set_cookie("ah_login_challenge", issue_login_challenge(str(user.id), user.token_version, settings), httponly=True, secure=settings.environment == "production", samesite="lax", max_age=300, path="/api/v1/auth/otp")
         return {"status": "two_factor_required", "email": user.email}
+    if promote_platform_owner(user, settings):
+        session.commit()
     set_session(response, user, session, settings)
-    return {"id": str(user.id), "email": user.email, "name": user.name}
+    return {"id": str(user.id), "email": user.email, "name": user.name, "is_platform_admin": user.platform_role == "platform_admin"}
 
 
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
@@ -119,12 +135,12 @@ def logout(response: Response, ah_refresh: str | None = Cookie(default=None), se
 
 
 @router.get("/me")
-def me(ah_access: str | None = Cookie(default=None), session: Session = Depends(get_session), settings: Settings = Depends(get_settings)) -> dict[str, str]:
+def me(ah_access: str | None = Cookie(default=None), session: Session = Depends(get_session), settings: Settings = Depends(get_settings)) -> dict:
     claims = decode_access_token(ah_access, settings) if ah_access else None
     if not claims or not isinstance(claims.get("sub"), str): raise HTTPException(status_code=401, detail="Invalid session")
     user = session.get(User, claims["sub"])
     if user is None or claims.get("ver") != user.token_version: raise HTTPException(status_code=401, detail="Invalid session")
-    return {"id": str(user.id), "email": user.email, "name": user.name}
+    return {"id": str(user.id), "email": user.email, "name": user.name, "email_verified": bool(user.email_verified), "phone_verified": user.phone_verified_at is not None, "is_platform_admin": user.platform_role == "platform_admin"}
 
 
 @router.post("/refresh")
@@ -251,6 +267,7 @@ def verify_otp(payload: OtpVerifyInput, response: Response, ah_login_challenge: 
         user = session.scalar(select(User).where(User.email == challenge.email))
         if user is None: raise HTTPException(status_code=400, detail="Invalid verification request")
         user.email_verified = True
+        promote_platform_owner(user, settings)
         if settings.farazhonar_owner_email and user.email == settings.farazhonar_owner_email.strip().lower():
             invitation = session.scalar(select(Invitation).join(Company).where(
                 Invitation.email == user.email, Invitation.role == "owner", Invitation.accepted_at.is_(None),

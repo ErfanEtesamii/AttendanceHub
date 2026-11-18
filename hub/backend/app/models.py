@@ -1,7 +1,7 @@
 import uuid
 from datetime import date, datetime, time, timezone
 
-from sqlalchemy import BigInteger, Date, DateTime, ForeignKey, Integer, JSON, String, Time, UniqueConstraint
+from sqlalchemy import BigInteger, Date, DateTime, ForeignKey, Integer, JSON, String, Time, UniqueConstraint, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.database import Base
@@ -17,6 +17,7 @@ class User(Base):
     email: Mapped[str] = mapped_column(String(320), unique=True, index=True)
     username: Mapped[str | None] = mapped_column(String(32), unique=True, index=True, nullable=True)
     phone: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    phone_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     two_factor_enabled: Mapped[bool] = mapped_column(default=False)
     locale: Mapped[str] = mapped_column(String(8), default="fa")
     theme: Mapped[str] = mapped_column(String(16), default="system")
@@ -52,6 +53,20 @@ class OtpChallenge(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class PhoneChallenge(Base):
+    """SMS OTP for verifying a mobile number (§5). Only a digest of the code is stored; rows are deleted on success."""
+
+    __tablename__ = "phone_challenges"
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    phone: Mapped[str] = mapped_column(String(16))  # canonical +989XXXXXXXXX
+    code_hash: Mapped[str] = mapped_column(String(64))
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    invalidated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 class RateLimitHit(Base):
     __tablename__ = "rate_limit_hits"
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
@@ -75,6 +90,7 @@ class Company(Base):
     logo_path: Mapped[str | None] = mapped_column(String(512), nullable=True)
     is_system_seeded: Mapped[bool] = mapped_column(default=False)
     plan: Mapped[str] = mapped_column(String(16), default="free", server_default="free")
+    limit_overrides: Mapped[dict | None] = mapped_column(JSON, nullable=True)  # set only by the platform owner: {max_members, max_ip_ranges, max_geofences}
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
@@ -174,6 +190,16 @@ class Invitation(Base):
     token_hash: Mapped[str] = mapped_column(String(64), unique=True)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     accepted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    status: Mapped[str] = mapped_column(String(12), default="pending", server_default="pending")  # pending | accepted | revoked
+    invited_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    send_count: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
+    delivery_status: Mapped[str] = mapped_column(String(10), default="sent", server_default="sent")  # sent | failed
+    delivery_error: Mapped[str | None] = mapped_column(String(40), nullable=True)  # short code only, never SMTP details
+    department: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    manager_membership_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("memberships.id", ondelete="SET NULL"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, server_default=func.now())
 
 
 class BotConfiguration(Base):

@@ -43,13 +43,17 @@ def try_call(fn, *args, **kwargs) -> bool:
         return False
 
 
-def push_member(settings: Settings, company_id, user, role: str, active: bool) -> bool:
+def push_member(settings: Settings, company_id, user, role: str, active: bool, *, department: str | None = None, manager_user=None) -> bool:
     """Best-effort upsert of one membership in the engine (active=False deactivates, never deletes history)."""
     engine = get_engine_client(settings)
     if engine is None:
         return False
     m = member_payload(user, role)
     m["active"] = active
+    if department:
+        m["department"] = department
+    if manager_user is not None:
+        m["manager_hub_user_id"] = str(manager_user.id)
     return try_call(engine.sync_members, str(company_id), [m])
 
 

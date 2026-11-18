@@ -6,8 +6,11 @@ from starlette.responses import Response
 
 from app.config import get_settings
 from app.client_ip import resolve_client_ip
+from app.routers.assistant import router as assistant_router
 from app.routers.auth import router as auth_router
 from app.routers.companies import router as companies_router
+from app.routers.internal import router as internal_router
+from app.routers.phone import router as phone_router
 from app.routers.platform import router as platform_router
 from app.routers.telegram import router as telegram_router
 
@@ -53,8 +56,11 @@ app.add_middleware(
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
     allow_headers=["Content-Type", "X-CSRF-Token"],
 )
+app.include_router(assistant_router)
 app.include_router(auth_router)
 app.include_router(companies_router)
+app.include_router(internal_router)
+app.include_router(phone_router)
 app.include_router(platform_router)
 app.include_router(telegram_router)
 

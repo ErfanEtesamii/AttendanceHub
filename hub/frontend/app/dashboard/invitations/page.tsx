@@ -14,7 +14,7 @@ function Accept() {
     const token = params.get("token");
     if (!token) return setMsg("لینک دعوت معتبر نیست.");
     setBusy(true); setMsg("");
-    try { const b = await api<{ slug: string }>("/companies/invitations/accept", { method: "POST", json: { token } }); router.replace(`/c/${b.slug}/admin`); }
+    try { const b = await api<{ slug: string }>("/companies/invitations/accept", { method: "POST", json: { token } }); router.replace(`/invite?done=${encodeURIComponent(b.slug)}`); }
     catch { setMsg("دعوت‌نامه معتبر نیست، منقضی شده یا با ایمیل حساب شما سازگار نیست."); setBusy(false); }
   }
   return (

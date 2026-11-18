@@ -3,6 +3,7 @@
 import { FormEvent, useCallback, useEffect, useState } from "react";
 import { Icon } from "@/components/ui/icon";
 import { Badge, EmptyState, ErrorState, PageHeader, Skeleton } from "@/components/ui/kit";
+import { InviteForm } from "@/components/invite-form";
 import { ConfirmDialog, Modal } from "@/components/ui/modal";
 import { useToast } from "@/components/ui/toast";
 import { api } from "@/lib/api";
@@ -35,12 +36,6 @@ export default function MembersPage({ params }: { params: Promise<{ slug: string
   useEffect(() => { const t = setTimeout(load, search ? 250 : 0); return () => clearTimeout(t); }, [load, search]);
 
   async function act(promise: Promise<unknown>, ok = "تغییر ذخیره شد.") { try { await promise; toast(ok); load(); } catch (e) { toast((e as Error).message, true); } }
-  async function invite(e: FormEvent<HTMLFormElement>) {
-    e.preventDefault(); const f = new FormData(e.currentTarget);
-    try { await api(`${base}/invitations`, { method: "POST", json: { email: f.get("email"), role: f.get("role") } }); toast("دعوت‌نامه به ایمیل عضو ارسال شد."); setInviting(false); }
-    catch (err) { toast((err as Error).message, true); }
-  }
-
   const count = (key: string, set: (v: string) => void, cur: string, opts: [string, string][]) => (
     <div className="chips" role="group" aria-label={key}>{opts.map(([v, l]) => <button key={v} type="button" className={`chip${cur === v ? " active" : ""}`} onClick={() => { set(v); setOffset(0); }}>{l}</button>)}</div>
   );
@@ -75,12 +70,7 @@ export default function MembersPage({ params }: { params: Promise<{ slug: string
         <button type="button" className="btn ghost" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - PAGE_SIZE))}>قبلی</button>
         <button type="button" className="btn ghost" disabled={!members || members.length < PAGE_SIZE} onClick={() => setOffset(offset + PAGE_SIZE)}>بعدی</button>
       </div>
-      {inviting && <Modal title="دعوت عضو جدید" onClose={() => setInviting(false)}>
-        <form className="form" onSubmit={invite}>
-          <label className="field"><span>ایمیل عضو</span><input required name="email" type="email" dir="ltr" placeholder="name@company.com" /></label>
-          <label className="field"><span>نقش</span><select name="role" defaultValue="employee">{ROLES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></label>
-          <div className="modal-actions"><button className="btn primary" type="submit">ارسال دعوت</button><button type="button" className="btn ghost" onClick={() => setInviting(false)}>انصراف</button></div>
-        </form></Modal>}
+      {inviting && <Modal title="دعوت عضو جدید" onClose={() => setInviting(false)}><InviteForm slug={slug} onDone={load} /></Modal>}
       {removing && <ConfirmDialog title={`حذف ${removing.name}`} danger confirmText="حذف عضو" message="عضو از شرکت حذف می‌شود و دسترسی‌اش قطع می‌گردد. این کار قابل بازگشت نیست." onClose={() => setRemoving(null)}
         onConfirm={async () => { await act(api(`${base}/members/id/${removing.id}`, { method: "DELETE" }), "عضو حذف شد."); setRemoving(null); }} />}
     </>

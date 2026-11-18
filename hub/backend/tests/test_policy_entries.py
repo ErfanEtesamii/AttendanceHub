@@ -20,7 +20,7 @@ def test_multiple_policy_entries_round_trip() -> None:
 
     suffix = uuid4().hex[:12]
     owner = User(email=f"policy-{suffix}@example.com", name="Policy Owner", password_hash=hash_password("ValidPass1!"), email_verified=True)
-    company = Company(name="Multiple locations", slug=f"policy-{suffix}")
+    company = Company(name="Multiple locations", slug=f"policy-{suffix}", plan="team")
     settings = Settings(jwt_secret="x" * 32, encryption_key="y" * 32)
     app.dependency_overrides[get_settings] = lambda: settings
 

@@ -11,6 +11,15 @@ class RegisterInput(BaseModel):
     name: str = Field(min_length=1, max_length=100)
 
 
+class PhoneRequestInput(BaseModel):
+    phone: str = Field(min_length=7, max_length=32)
+
+
+class PhoneVerifyInput(BaseModel):
+    phone: str = Field(min_length=7, max_length=32)
+    code: str = Field(pattern=r"^\d{6}$")
+
+
 class LoginInput(BaseModel):
     identifier: str = Field(min_length=3, max_length=320)
     password: str = Field(min_length=1, max_length=128)
@@ -33,6 +42,12 @@ class ProfileUpdateInput(BaseModel):
 class PreferencesInput(BaseModel):
     locale: Literal["fa", "en"]
     theme: Literal["light", "dark", "system"]
+
+
+class CompanyLimitsInput(BaseModel):
+    max_members: int | None = Field(default=None, ge=1, le=100000)
+    max_ip_ranges: int | None = Field(default=None, ge=1, le=1000)
+    max_geofences: int | None = Field(default=None, ge=1, le=1000)
 
 
 class CompanyStatusInput(BaseModel):
@@ -185,10 +200,25 @@ class AttendancePolicyUpdateInput(BaseModel):
 class InvitationCreateInput(BaseModel):
     email: EmailStr
     role: str = Field(pattern="^(admin|manager|hr|employee)$")
+    department: str | None = Field(default=None, max_length=80)
+    manager_member_id: str | None = Field(default=None, max_length=36)
+
+
+class InvitationBulkInput(BaseModel):
+    emails: list[str] = Field(min_length=1, max_length=100)
+    role: str = Field(pattern="^(admin|manager|hr|employee)$")
+    department: str | None = Field(default=None, max_length=80)
+    manager_member_id: str | None = Field(default=None, max_length=36)
 
 
 class InvitationAcceptInput(BaseModel):
     token: str = Field(min_length=32, max_length=256)
+
+
+class InvitationAcceptNewInput(BaseModel):
+    token: str = Field(min_length=32, max_length=256)
+    name: str = Field(min_length=2, max_length=100)
+    password: str = Field(min_length=8, max_length=128)
 
 
 class MembershipRoleUpdateInput(BaseModel):

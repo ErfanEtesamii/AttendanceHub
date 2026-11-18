@@ -15,13 +15,24 @@ services:
       timeout: 3s
       retries: 20
 
+  # گیرنده‌ی ایمیل توسعه: ایمیل‌های دعوت/OTP به‌جای ارسال واقعی اینجا دیده می‌شوند → http://localhost:8025
+  mailpit:
+    image: axllent/mailpit:latest
+    ports: ["${MAILPIT_UI_PORT:-8025}:8025"]
+
   backend:
     build: ./hub/backend
     env_file: .env.local
     environment:
       DATABASE_URL: postgresql+psycopg://attendhub:${POSTGRES_PASSWORD}@postgres:5432/attendhub
+      # پیش‌فرض dev: Mailpit. برای SMTP واقعی SMTP_* را در .env.local بگذارید (آنجا اولویت دارد).
+      SMTP_HOST: ${SMTP_HOST:-mailpit}
+      SMTP_PORT: ${SMTP_PORT:-1025}
+      SMTP_STARTTLS: ${SMTP_STARTTLS:-false}
+      SMTP_FROM_EMAIL: ${SMTP_FROM_EMAIL:-no-reply@attendhub.local}
     depends_on:
       postgres: {condition: service_healthy}
+      mailpit: {condition: service_started}
     volumes: [logos_data:/app/uploads/logos]
     ports: ["${BACKEND_PORT:-8000}:8000"]
     healthcheck:
@@ -48,6 +59,7 @@ services:
       MULTI_TENANT: "true"
       PORT: "3100"
       INTERNAL_API_SECRET: ${INTERNAL_API_SECRET:-}
+      HUB_BASE_URL: http://backend:8000   # بازخرید لینک جوین بات (امضاشده)
       SSO_SECRET: ${SSO_SECRET:-}
       ENGINE_ENCRYPTION_KEY: ${ENGINE_ENCRYPTION_KEY:-}
       ADMIN_SESSION_SECRET: ${ADMIN_SESSION_SECRET:-}

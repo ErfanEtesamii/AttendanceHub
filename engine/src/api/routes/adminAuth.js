@@ -64,9 +64,15 @@ router.post('/admin/auth/sso', panelAutoLoginLimiter, (req, res) => {
     require('../../utils/logger').warn('sso_rejected', { tenant: tenant.id, reason: v.reason });
     return res.status(401).json({ error: 'ورود از طریق AttendHub نامعتبر یا منقضی است؛ دوباره از داشبورد وارد شوید.' });
   }
-  const row = require('../../db/connection').getDb().prepare('SELECT id FROM users WHERE hub_user_id = ?').get(v.hid);
+  const hid = require('../../tenancy/hubUserId').normalizeHubUserId(v.hid);
+  const row = hid ? require('../../db/connection').getDb().prepare('SELECT id FROM users WHERE hub_user_id = ?').get(hid) : null;
   const user = row ? require('../../repositories/usersRepository').findById(row.id) : null;
-  if (!usableUser(user)) return res.status(403).json({ error: 'دسترسی به پنل این شرکت ندارید.' });
+  if (!usableUser(user)) {
+    // دلیل دقیق فقط در لاگ (با هش کوتاه شناسه، نه خود شناسه)؛ به کاربر پیام یکسان می‌دهیم.
+    const reason = !hid ? 'bad_hub_user_id' : !row ? 'no_linked_user' : !user.is_active ? 'inactive_user' : 'role_not_allowed';
+    require('../../utils/logger').warn('sso_rejected', { tenant: tenant.id, reason, hid_hash: hid ? require('crypto').createHash('sha256').update(hid).digest('hex').slice(0, 8) : null });
+    return res.status(403).json({ error: 'دسترسی به پنل این شرکت ندارید.' });
+  }
   return finishLogin(req, res, user, 'hub_sso');
 });
 

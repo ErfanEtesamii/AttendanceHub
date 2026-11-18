@@ -6,7 +6,7 @@ const { decrypt, sha256, safeEqualHex } = require('./secretBox');
 const SELECT_PREFIX = 'tsel:';
 const DEDUPE_MAX = 2000;
 
-function createBotHub({ registry, index, bindings, createBot, sharedToken, sharedSecretHash, encryptionKey, log = () => {} }) {
+function createBotHub({ registry, index, bindings, createBot, sharedToken, sharedSecretHash, encryptionKey, hubClient = null, log = () => {} }) {
   const bots = new Map(); // botId -> bot
   const seen = new Map(); // botId -> Set(update_id)
 
@@ -51,6 +51,48 @@ function createBotHub({ registry, index, bindings, createBot, sharedToken, share
     try { await bot.sendMessage(chatId, text, extra); } catch (err) { log('reply_failed', { error: err.message }); }
   }
 
+  // /start join_<token> (فقط چت خصوصی): لینک یک‌بارمصرف Hub → اتصال آیدی تلگرام به کاربر همان شرکت.
+  const JOIN_RE = /^\/start(?:@\w+)?\s+join_([A-Za-z0-9_-]{20,100})$/;
+  function joinTokenOf(u) {
+    const m = u.message;
+    if (!m || typeof m.text !== 'string' || !m.from || m.from.is_bot || !m.chat || m.chat.type !== 'private' || m.chat.id !== m.from.id) return null;
+    const x = JOIN_RE.exec(m.text.trim());
+    return x ? x[1] : null;
+  }
+  const JOIN_MSG = {
+    expired: 'این لینک منقضی شده یا قبلاً استفاده شده است. از مدیر شرکت یا از صفحه‌ی «حضور» در AttendHub لینک تازه بگیرید.',
+    invalid_link: 'این لینک برای این بات معتبر نیست. لینک را از همان صفحه‌ی AttendHub شرکت خودتان بگیرید.',
+    already_linked: 'این حساب تلگرام قبلاً به کاربر دیگری وصل شده است. اگر اشتباه است از مدیر شرکت کمک بگیرید.',
+    unavailable: 'اتصال به AttendHub در حال حاضر ممکن نیست. چند دقیقه بعد دوباره لینک را باز کنید.',
+    not_synced: 'حساب شما در پنل حضور و غیاب هنوز ساخته نشده است. از مدیر بخواهید در AttendHub «همگام‌سازی مجدد» را بزند؛ اتصال شما پس از آن خودکار کامل می‌شود.',
+  };
+  async function handleJoin(botId, bot, update, token) {
+    const from = update.message.from;
+    const chatId = update.message.chat.id;
+    if (!hubClient || !hubClient.enabled) { await reply(bot, chatId, JOIN_MSG.unavailable); return { status: 'join_unavailable' }; }
+    const res = await hubClient.redeemJoin({ token, telegramId: from.id, botId });
+    if (res.status !== 'linked') {
+      const key = JOIN_MSG[res.status] ? res.status : 'unavailable';
+      await reply(bot, chatId, JOIN_MSG[key]);
+      return { status: `join_${key}` };
+    }
+    const tenant = registry.getById(res.company_id);
+    if (!tenant || tenant.status !== 'active') { await reply(bot, chatId, JOIN_MSG.not_synced); return { status: 'join_not_synced' }; }
+    const bound = tenancy().runWithTenant(tenant, () => {
+      const db = require('../db/connection').getDb();
+      const u = db.prepare('SELECT id, is_active FROM users WHERE hub_user_id = ?').get(String(res.hub_user_id || ''));
+      if (!u || !u.is_active) return false;
+      const holder = db.prepare('SELECT id FROM users WHERE telegram_user_id = ?').get(String(from.id));
+      if (holder && holder.id !== u.id) return false;
+      require('../repositories/usersRepository').updateUser(u.id, { telegram_user_id: String(from.id) }); // ایندکس بات مشترک خودکار همگام می‌شود
+      return true;
+    });
+    if (!bound) { await reply(bot, chatId, JOIN_MSG.not_synced); return { status: 'join_not_synced' }; }
+    await reply(bot, chatId, `✅ حساب تلگرام شما به شرکت «${tenant.slug}» وصل شد. برای شروع /start را بزنید.`);
+    return { status: 'joined', tenant: tenant.id };
+  }
+  const tenancy = () => require('./index');
+
   // نتیجه: { status: 'forbidden'|'ignored'|'duplicate'|'unknown_user'|'choose'|'selected'|'dispatched'|'not_found' }
   async function handleUpdate(botId, update, secretHeader) {
     const expected = secretHashFor(botId);
@@ -59,6 +101,9 @@ function createBotHub({ registry, index, bindings, createBot, sharedToken, share
     if (isDuplicate(botId, update.update_id)) return { status: 'duplicate' };
     const bot = getBot(botId);
     if (!bot) return { status: 'not_found' };
+
+    const join = joinTokenOf(update);
+    if (join) return handleJoin(botId, bot, update, join);
 
     let tenant;
     if (botId !== 'shared') {

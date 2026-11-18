@@ -69,30 +69,40 @@ def webhook(
         if isinstance(text, str) and text.startswith("/start"):
             telegram_send_message(token, telegram_id, "AttendHub: open your account settings and create a Telegram link to connect this chat.")
         return {"status": "ok"}
-    digest = token_digest(match.group(1))
-    join = session.scalar(select(TelegramJoinToken).where(TelegramJoinToken.token_hash == digest).with_for_update())
-    now = datetime.now(timezone.utc)
-    if join is None or join.used_at is not None or join.expires_at <= now:
+    status_, _join = redeem_join(session, join_token=match.group(1), telegram_id=telegram_id, dedicated_company_id=dedicated_company_id)
+    if status_ == "expired":
         telegram_send_message(token, telegram_id, "AttendHub: this link expired. Create a new link in your account.")
         return {"status": "invalid_link"}
+    if status_ == "linked":
+        telegram_send_message(token, telegram_id, "AttendHub: your Telegram account is connected.")
+    return {"status": status_}
+
+
+def redeem_join(session: Session, *, join_token: str, telegram_id: int, dedicated_company_id: UUID | None) -> tuple[str, TelegramJoinToken | None]:
+    """Single-use join token → TelegramIdentity. Shared by the Hub webhook and the engine bridge.
+    Status: linked | expired | invalid_link | already_linked."""
+    join = session.scalar(select(TelegramJoinToken).where(TelegramJoinToken.token_hash == token_digest(join_token)).with_for_update())
+    now = datetime.now(timezone.utc)
+    if join is None or join.used_at is not None or join.expires_at <= now:
+        return "expired", None
     if dedicated_company_id is not None and dedicated_company_id != join.company_id:
-        return {"status": "invalid_link"}
+        return "invalid_link", None
     if dedicated_company_id is None:
         config = session.get(BotConfiguration, join.company_id)
         if config is None or config.mode != "shared":
-            return {"status": "invalid_link"}
+            return "invalid_link", None
     membership = session.scalar(select(Membership).join(Company).where(
         Membership.company_id == join.company_id, Membership.user_id == join.user_id,
         Membership.status == "active", Company.status == "active",
     ))
     if membership is None:
-        return {"status": "invalid_link"}
+        return "invalid_link", None
     identity = session.scalar(select(TelegramIdentity).where(TelegramIdentity.telegram_user_id == telegram_id).with_for_update())
     if identity is not None and identity.user_id != join.user_id:
-        return {"status": "already_linked"}
+        return "already_linked", None
     existing = session.get(TelegramIdentity, join.user_id)
     if existing is not None and existing.telegram_user_id != telegram_id:
-        return {"status": "already_linked"}
+        return "already_linked", None
     if existing is None:
         session.add(TelegramIdentity(user_id=join.user_id, telegram_user_id=telegram_id))
     join.used_at = now
@@ -103,9 +113,8 @@ def webhook(
         session.commit()
     except IntegrityError:
         session.rollback()
-        return {"status": "already_linked"}
-    telegram_send_message(token, telegram_id, "AttendHub: your Telegram account is connected.")
-    return {"status": "linked"}
+        return "already_linked", None
+    return "linked", join
 
 
 @router.post("/mini-app/discover")

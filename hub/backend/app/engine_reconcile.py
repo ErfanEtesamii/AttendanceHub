@@ -14,7 +14,7 @@ from app.config import Settings
 from app.engine_factory import get_engine_client, try_call
 from app.engine_http import EngineError, HttpEngineClient
 from app.models import Company, Membership, User
-from app.plans import limits_for
+from app.plans import company_limits
 
 CHUNK = 200  # engine accepts ≤500 per call
 ENGINE_STATUS = {"active": "active", "suspended": "suspended"}  # pending_review is not provisioned
@@ -33,8 +33,10 @@ def chunked(items: list[dict], size: int = CHUNK) -> Iterator[list[dict]]:
         yield items[i : i + size]
 
 
-def member_payloads(rows: Iterable[tuple[Membership, User]]) -> list[dict]:
-    return [{"hub_user_id": str(u.id), "full_name": u.name, "role": m.role, "active": m.status == "active"} for m, u in rows]
+def member_payloads(rows: Iterable[tuple[Membership, User]], telegram_ids: dict | None = None) -> list[dict]:
+    """telegram_ids (user_id -> Telegram id) lets a resync repair a person whose join happened but whose engine binding failed."""
+    ids = telegram_ids or {}
+    return [{"hub_user_id": str(u.id), "full_name": u.name, "role": m.role, "active": m.status == "active", **({"telegram_user_id": str(ids[u.id])} if u.id in ids else {})} for m, u in rows]
 
 
 def policy_payload(session: Session, company: Company) -> dict:
@@ -74,11 +76,13 @@ def reconcile_company(session: Session, engine: HttpEngineClient, company: Compa
         if exc.status != 404:
             res.ok, res.error = False, f"health_{exc.status}"
             return res
-        engine.provision_company(tid, company.slug, {"hub_user_id": str(owner[1].id), "full_name": owner[1].name, "role": "owner"}, plan_limits=limits_for(company.plan), **{k: v for k, v in policy_payload(session, company).items() if k == "location_policy"})
+        engine.provision_company(tid, company.slug, {"hub_user_id": str(owner[1].id), "full_name": owner[1].name, "role": "owner"}, plan_limits=company_limits(company), **{k: v for k, v in policy_payload(session, company).items() if k == "location_policy"})
         res.steps.append("provisioned")
-    engine.patch_tenant(tid, plan_limits=limits_for(company.plan), status=ENGINE_STATUS[company.status], **policy_payload(session, company))
+    engine.patch_tenant(tid, plan_limits=company_limits(company), status=ENGINE_STATUS[company.status], **policy_payload(session, company))
     res.steps.append("status+plan+policy")
-    payloads = member_payloads(rows)
+    from app.models import TelegramIdentity
+    tg = {i.user_id: i.telegram_user_id for i in session.scalars(select(TelegramIdentity).where(TelegramIdentity.user_id.in_([u.id for _, u in rows])))}
+    payloads = member_payloads(rows, tg)
     for part in chunked(payloads):
         engine.sync_members(tid, part)
     res.steps.append(f"members:{len(payloads)}")

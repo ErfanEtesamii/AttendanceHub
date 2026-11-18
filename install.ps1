@@ -18,6 +18,7 @@ if (-not (Test-Path .env.local)) {
   [System.IO.File]::WriteAllLines((Join-Path $PSScriptRoot ".env.local"), $lines)
 }
 $envLines = Get-Content .env.local
+if (-not ($envLines -match "^PLATFORM_OWNER_EMAIL=")) { Add-Content .env.local "PLATFORM_OWNER_EMAIL=etesami.er@gmail.com"; $envLines = Get-Content .env.local }  # مالک سیستم
 if ($WithEngine) {
   $i = ($envLines | Where-Object { $_ -like "INTERNAL_API_SECRET=*" }).Split("=")[1]
   $s = ($envLines | Where-Object { $_ -like "SSO_SECRET=*" }).Split("=")[1]
@@ -32,3 +33,4 @@ Run ($C + $profileArgs + @("up", "-d", "--build"))
 Write-Host ""
 Write-Host "Ready: http://localhost:3000"
 Write-Host "Email OTP codes are printed in the backend log: .\install.ps1 -Logs  (look for 'OTP')"
+Write-Host "Dev emails (invitations etc.) are caught by Mailpit: http://localhost:8025"

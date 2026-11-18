@@ -9,13 +9,16 @@ import { useToast } from "@/components/ui/toast";
 type Company = { name: string; slug: string; role: string; status?: string };
 
 const ROLE_FA: Record<string, string> = { owner: "مالک", admin: "مدیر", manager: "سرپرست", hr: "منابع انسانی", employee: "کارمند" };
-const canEnter = (role: string) => role !== "employee";
+// هر نقش پنل مخصوص خودش را باز می‌کند؛ موتور فقط بخش‌های مربوط به همان نقش را نشان می‌دهد.
+const PANEL_LABEL: Record<string, string> = { owner: "پنل حضور و غیاب", admin: "پنل حضور و غیاب", hr: "پنل منابع انسانی", manager: "پنل سرپرست (تیم من)", employee: "پنل کارمند" };
 
 export default function DashboardPage() {
   const toast = useToast();
   const [companies, setCompanies] = useState<Company[] | null>(null);
   const [failed, setFailed] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
+  const [isPlatform, setIsPlatform] = useState(false);
+  useEffect(() => { fetch("/api/v1/auth/me").then((r) => (r.ok ? r.json() : null)).then((m) => setIsPlatform(Boolean(m?.is_platform_admin))).catch(() => undefined); }, []);
 
   const load = useCallback(() => {
     setFailed(false); setCompanies(null);
@@ -40,6 +43,7 @@ export default function DashboardPage() {
   return (
     <>
       <PageHeader title="داشبورد" sub="شرکت‌های شما و دسترسی سریع به پنل‌ها" actions={<Link className="btn primary" href="/dashboard/companies/new"><Icon name="plus" size={16} /> ثبت شرکت جدید</Link>} />
+      {isPlatform && <Card title="مالک سیستم" primary><p>شما مالک کل سیستم هستید. از پنل مالک سیستم همه‌ی شرکت‌ها، پلن‌ها و بات‌ها را مدیریت کنید.</p><Link className="btn primary" href="/platform">ورود به پنل مالک سیستم</Link></Card>}
       {companies.length === 0 ? (
         <EmptyState icon="leave" message="هنوز شرکتی ندارید" hint="برای راه‌اندازی حضور و غیاب، نخستین شرکت خود را ثبت کنید؛ کمتر از ده دقیقه طول می‌کشد." action={<Link className="btn primary" href="/dashboard/companies/new">ثبت شرکت</Link>} />
       ) : (
@@ -55,12 +59,9 @@ export default function DashboardPage() {
                   <div><Badge tone="purple">{ROLE_FA[c.role] ?? c.role}</Badge> <Badge tone="green" dot>فعال</Badge></div>
                   <div className="muted ltr">{c.slug}</div>
                   <div className="header-actions">
-                    {canEnter(c.role) ? (
-                      <>
-                        <button type="button" className="btn primary" disabled={busy === c.slug} aria-busy={busy === c.slug} onClick={() => enterPanel(c.slug)}><Icon name="attendance" size={16} /> پنل حضور و غیاب</button>
-                        <Link className="btn ghost" href={`/c/${c.slug}/admin`}><Icon name="settings" size={16} /> مدیریت شرکت</Link>
-                      </>
-                    ) : <span className="muted">دسترسی کارمند از طریق بات تلگرام است.</span>}
+                    <button type="button" className="btn primary" disabled={busy === c.slug} aria-busy={busy === c.slug} onClick={() => enterPanel(c.slug)}><Icon name="attendance" size={16} /> {PANEL_LABEL[c.role] ?? "پنل حضور و غیاب"}</button>
+                    {(c.role === "owner" || c.role === "admin") && <Link className="btn ghost" href={`/c/${c.slug}/admin`}><Icon name="settings" size={16} /> مدیریت شرکت</Link>}
+                    {c.role === "employee" && <Link className="btn ghost" href={`/c/${c.slug}/attendance`}>اتصال بات و ثبت حضور</Link>}
                   </div>
                 </div>
               </Card>

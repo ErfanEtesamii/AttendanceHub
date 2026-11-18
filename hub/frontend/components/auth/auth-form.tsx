@@ -59,7 +59,7 @@ export function AuthForm({ mode }: { mode: Mode }) {
       else if (mode === "register") router.replace(`/verify?email=${encodeURIComponent(String(data.get("email")))}`);
       else {
         const callbackUrl = searchParams.get("callbackUrl");
-        const target = callbackUrl && callbackUrl.startsWith("/") && !callbackUrl.startsWith("//") && !callbackUrl.startsWith("/\\") ? callbackUrl : "/dashboard";
+        const target = callbackUrl && callbackUrl.startsWith("/") && !callbackUrl.startsWith("//") && !callbackUrl.startsWith("/\\") ? callbackUrl : result?.is_platform_admin ? "/platform" : "/dashboard"; // مالک سیستم مستقیم به پنل خودش می‌رود
         router.replace(target);
         router.refresh();
       }

@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { z } from "zod";
 import { Card, PageHeader, Badge } from "@/components/ui/kit";
+import { PhoneVerify } from "@/components/phone-verify";
 import LocationPickerMap from "../../../../components/location-picker-map";
 
 import fa from "../../../../messages/fa.json";
@@ -80,6 +81,8 @@ const companySchema = z.object({
 export default function NewCompanyPage() {
   const [data, setData] = useState<WizardData>(initialData);
   const [step, setStep] = useState(1);
+  const [phoneOk, setPhoneOk] = useState<boolean | null>(null);
+  useEffect(() => { fetch("/api/v1/auth/phone/status").then((r) => (r.ok ? r.json() : null)).then((b) => setPhoneOk(b ? Boolean(b.phone_verified) : true)).catch(() => setPhoneOk(true)); }, []);
   const [loaded, setLoaded] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [slugCheck, setSlugCheck] = useState<{ slug: string; available: boolean } | null>(null);
@@ -186,6 +189,7 @@ export default function NewCompanyPage() {
         dedicated_token: data.bot_mode === "dedicated" ? data.dedicated_token : null,
       }),
     }).catch(() => null);
+    if (response?.status === 403 && (await response.clone().json().catch(() => ({}))).detail === "phone_verification_required") { setSubmitting(false); setPhoneOk(false); return; }
     if (!response?.ok) { setSubmitting(false); setMessage(t.error); return; }
     const result = await response.json();
     if (logoFile) {
@@ -242,6 +246,7 @@ export default function NewCompanyPage() {
     <div className="chips">{dayNumbers.map((d, i) => <button key={d} type="button" aria-pressed={data[key].includes(d)} className={`chip${data[key].includes(d) ? " active" : ""}`} onClick={() => toggleDay(key, d)}>{weekdays[i]}</button>)}</div>
   );
 
+  if (phoneOk === false) return <div dir="rtl"><PageHeader title={t.title} sub="پیش از ساخت شرکت، موبایل خود را تأیید کنید" /><PhoneVerify onVerified={() => setPhoneOk(true)} /></div>;
   return (
     <div dir={locale === "fa" ? "rtl" : "ltr"}>
       <PageHeader title={t.title} sub={`${t.step} ${step} ${t.of} 5 — پیش‌نویس خودکار ذخیره می‌شود`} />

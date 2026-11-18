@@ -13,13 +13,30 @@ def limits_for(plan: str | None) -> dict[str, int]:
     return dict(PLANS.get(plan or DEFAULT_PLAN, PLANS[DEFAULT_PLAN]))
 
 
-def remaining_member_slots(plan: str | None, active_members: int, pending_invitations: int) -> int:
-    return max(0, limits_for(plan)["max_members"] - active_members - pending_invitations)
+LIMIT_KEYS = ("max_members", "max_ip_ranges", "max_geofences")
 
 
-def policy_within_limits(plan: str | None, ip_ranges: int, geofences: int) -> str | None:
-    """Returns the violated limit key, or None."""
+def effective_limits(plan: str | None, overrides: dict | None = None) -> dict[str, int]:
+    """Plan limits, then the platform owner's per-company overrides on top (unknown keys / non-positive values are ignored)."""
     lim = limits_for(plan)
+    for key in LIMIT_KEYS:
+        value = (overrides or {}).get(key)
+        if isinstance(value, int) and not isinstance(value, bool) and value >= 1:
+            lim[key] = value
+    return lim
+
+
+def company_limits(company) -> dict[str, int]:
+    return effective_limits(company.plan, getattr(company, "limit_overrides", None))
+
+
+def remaining_member_slots(plan: str | None, active_members: int, pending_invitations: int, overrides: dict | None = None) -> int:
+    return max(0, effective_limits(plan, overrides)["max_members"] - active_members - pending_invitations)
+
+
+def policy_within_limits(plan: str | None, ip_ranges: int, geofences: int, overrides: dict | None = None) -> str | None:
+    """Returns the violated limit key, or None."""
+    lim = effective_limits(plan, overrides)
     if ip_ranges > lim["max_ip_ranges"]:
         return "max_ip_ranges"
     if geofences > lim["max_geofences"]:

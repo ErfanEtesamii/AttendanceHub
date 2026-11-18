@@ -10,8 +10,9 @@ from sqlalchemy import func
 from app.models import AuditLog, BotConfiguration, Company, Invitation, Membership, PlatformSetting, PolicyGeofence, PolicyIpRange, User
 from app.deps import current_user
 from app.platform_settings import setting_value
-from app.plans import PLANS, limits_for, policy_within_limits
-from app.schemas import CompanyPlanInput, CompanyStatusInput, PlatformSettingsInput
+from app import invitations as inv_svc
+from app.plans import LIMIT_KEYS, PLANS, company_limits, effective_limits, limits_for, policy_within_limits
+from app.schemas import CompanyLimitsInput, CompanyPlanInput, CompanyStatusInput, PlatformSettingsInput
 
 router = APIRouter(prefix="/api/v1/platform", tags=["platform"])
 
@@ -23,7 +24,7 @@ def platform_admin(user: User = Depends(current_user)) -> User:
 
 
 @router.get("/companies")
-def list_platform_companies(search: str | None = None, status: str | None = None, _: User = Depends(platform_admin), session: Session = Depends(get_session)) -> list[dict[str, str]]:
+def list_platform_companies(search: str | None = None, status: str | None = None, _: User = Depends(platform_admin), session: Session = Depends(get_session)) -> list[dict]:
     statement = select(Company)
     if search:
         statement = statement.where(Company.name.ilike(f"%{search[:100]}%") | Company.slug.ilike(f"%{search[:100]}%"))
@@ -32,7 +33,13 @@ def list_platform_companies(search: str | None = None, status: str | None = None
             raise HTTPException(status_code=422, detail="Invalid status")
         statement = statement.where(Company.status == status)
     companies = session.scalars(statement.order_by(Company.created_at.desc()).limit(100)).all()
-    return [{"name": company.name, "slug": company.slug, "timezone": company.timezone, "status": company.status, "plan": company.plan} for company in companies]
+    out = []
+    for c in companies:
+        use = _usage(session, c)
+        bot = session.get(BotConfiguration, c.id)
+        out.append({"name": c.name, "slug": c.slug, "timezone": c.timezone, "status": c.status, "plan": c.plan, "members": use["members"], "max_members": company_limits(c)["max_members"], "custom_limits": bool(c.limit_overrides),
+                    "owner": _owner(session, c), "bot": {"mode": bot.mode, "status": bot.status} if bot else None, "engine": _engine_state(session, c.id), "created_at": c.created_at.isoformat()})
+    return out
 
 
 @router.get("/plan-requests")
@@ -103,12 +110,11 @@ def update_company_plan(slug: str, payload: CompanyPlanInput, user: User = Depen
     """Change a company's plan. A downgrade that the company's current usage would violate is refused (409), never applied silently."""
     company = session.scalar(select(Company).where(Company.slug == slug))
     if company is None: raise HTTPException(status_code=404, detail="Company not found")
-    from datetime import datetime, timezone
     members = session.scalar(select(func.count()).select_from(Membership).where(Membership.company_id == company.id, Membership.status == "active")) or 0
-    pending = session.scalar(select(func.count()).select_from(Invitation).where(Invitation.company_id == company.id, Invitation.accepted_at.is_(None), Invitation.expires_at > datetime.now(timezone.utc))) or 0
+    pending = inv_svc.open_invite_count(session, company.id)
     ranges = session.scalar(select(func.count()).select_from(PolicyIpRange).where(PolicyIpRange.company_id == company.id)) or 0
     fences = session.scalar(select(func.count()).select_from(PolicyGeofence).where(PolicyGeofence.company_id == company.id)) or 0
-    if members + pending > limits_for(payload.plan)["max_members"] or policy_within_limits(payload.plan, ranges, fences):
+    if members + pending > effective_limits(payload.plan, company.limit_overrides)["max_members"] or policy_within_limits(payload.plan, ranges, fences, company.limit_overrides):
         raise HTTPException(status_code=409, detail="Current usage exceeds the target plan")
     old = company.plan
     company.plan = payload.plan
@@ -122,3 +128,89 @@ def update_company_plan(slug: str, payload: CompanyPlanInput, user: User = Depen
         session.add(AuditLog(company_id=company.id, actor_id=user.id, action="engine.synced" if synced else "engine.sync_failed"))
         session.commit()
     return {"slug": company.slug, "plan": company.plan, "engine_synced": "n/a" if synced is None else str(synced).lower()}
+
+
+def _usage(session: Session, company: Company) -> dict[str, int]:
+    return {
+        "members": session.scalar(select(func.count()).select_from(Membership).where(Membership.company_id == company.id, Membership.status == "active")) or 0,
+        "pending_invitations": inv_svc.open_invite_count(session, company.id),
+        "ip_ranges": session.scalar(select(func.count()).select_from(PolicyIpRange).where(PolicyIpRange.company_id == company.id)) or 0,
+        "geofences": session.scalar(select(func.count()).select_from(PolicyGeofence).where(PolicyGeofence.company_id == company.id)) or 0,
+    }
+
+
+def _owner(session: Session, company: Company) -> dict[str, str] | None:
+    row = session.execute(select(User.name, User.email).join(Membership, Membership.user_id == User.id).where(Membership.company_id == company.id, Membership.role == "owner", Membership.status == "active").limit(1)).first()
+    return {"name": row[0], "email": row[1]} if row else None
+
+
+def _engine_state(session: Session, company_id) -> str:
+    last = session.scalar(select(AuditLog.action).where(AuditLog.company_id == company_id, AuditLog.action.in_(["engine.synced", "engine.sync_failed", "engine.provisioned", "engine.provision_failed"])).order_by(AuditLog.created_at.desc()).limit(1))
+    return "unknown" if last is None else ("ok" if last in {"engine.synced", "engine.provisioned"} else "failed")
+
+
+@router.get("/overview")
+def platform_overview(user: User = Depends(platform_admin), session: Session = Depends(get_session)) -> dict:
+    """Numbers for the system owner's home page."""
+    by_status = dict(session.execute(select(Company.status, func.count()).group_by(Company.status)).all())
+    by_plan = dict(session.execute(select(Company.plan, func.count()).group_by(Company.plan)).all())
+    members = session.scalar(select(func.count()).select_from(Membership).where(Membership.status == "active")) or 0
+    users = session.scalar(select(func.count()).select_from(User)) or 0
+    failed = session.scalar(select(func.count(func.distinct(AuditLog.company_id))).where(AuditLog.action == "engine.sync_failed")) or 0
+    recent = session.scalars(select(Company).order_by(Company.created_at.desc()).limit(6)).all()
+    return {
+        "name": user.name,
+        "companies": {"total": sum(by_status.values()), "active": by_status.get("active", 0), "pending_review": by_status.get("pending_review", 0), "suspended": by_status.get("suspended", 0)},
+        "plans": {k: by_plan.get(k, 0) for k in PLANS},
+        "members": members, "users": users, "engine_sync_failed": failed,
+        "plan_requests": len(list_plan_requests(user, session)),
+        "recent": [{"name": c.name, "slug": c.slug, "status": c.status, "plan": c.plan} for c in recent],
+    }
+
+
+@router.get("/companies/{slug}")
+def platform_company_detail(slug: str, _: User = Depends(platform_admin), session: Session = Depends(get_session)) -> dict:
+    company = session.scalar(select(Company).where(Company.slug == slug))
+    if company is None:
+        raise HTTPException(status_code=404, detail="Company not found")
+    bot = session.get(BotConfiguration, company.id)
+    events = session.execute(select(AuditLog.action, AuditLog.created_at, User.name).outerjoin(User, User.id == AuditLog.actor_id).where(AuditLog.company_id == company.id).order_by(AuditLog.created_at.desc()).limit(12)).all()
+    return {
+        "name": company.name, "slug": company.slug, "status": company.status, "plan": company.plan, "timezone": company.timezone, "created_at": company.created_at.isoformat(),
+        "owner": _owner(session, company), "usage": _usage(session, company), "engine": _engine_state(session, company.id),
+        "limits": {"plan": limits_for(company.plan), "overrides": company.limit_overrides or {}, "effective": company_limits(company)},
+        "bot": {"mode": bot.mode, "status": bot.status, "username": bot.username} if bot else None,
+        "events": [{"action": a.split(":")[0], "at": at.isoformat(), "by": who} for a, at, who in events],
+    }
+
+
+@router.patch("/companies/{slug}/limits")
+def update_company_limits(slug: str, payload: CompanyLimitsInput, user: User = Depends(platform_admin), session: Session = Depends(get_session), settings: Settings = Depends(get_settings)) -> dict:
+    """Grant or take away capacity on top of the plan. A field set to null clears that override (back to the plan's value).
+    Lowering below what the company already uses is refused (409), never applied silently."""
+    company = session.scalar(select(Company).where(Company.slug == slug).with_for_update())
+    if company is None:
+        raise HTTPException(status_code=404, detail="Company not found")
+    merged = dict(company.limit_overrides or {})
+    for key in LIMIT_KEYS:
+        if key in payload.model_fields_set:
+            value = getattr(payload, key)
+            if value is None:
+                merged.pop(key, None)
+            else:
+                merged[key] = value
+    lim = effective_limits(company.plan, merged)
+    use = _usage(session, company)
+    if use["members"] + use["pending_invitations"] > lim["max_members"] or use["ip_ranges"] > lim["max_ip_ranges"] or use["geofences"] > lim["max_geofences"]:
+        raise HTTPException(status_code=409, detail="Current usage exceeds the new limits")
+    company.limit_overrides = merged or None
+    session.add(AuditLog(company_id=company.id, actor_id=user.id, action="platform.limits_changed"))
+    session.commit()
+    engine = get_engine_client(settings)
+    synced = None
+    if engine is not None and company.status in {"active", "suspended"}:
+        holder: list = []
+        synced = bool(try_call(lambda: holder.append(reconcile_company(session, engine, company))) and holder[0].ok)
+        session.add(AuditLog(company_id=company.id, actor_id=user.id, action="engine.synced" if synced else "engine.sync_failed"))
+        session.commit()
+    return {"overrides": company.limit_overrides or {}, "effective": company_limits(company), "engine_synced": "n/a" if synced is None else str(synced).lower()}

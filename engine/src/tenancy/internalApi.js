@@ -1,6 +1,7 @@
 // API داخلی Hub → Engine (R4). منطق خالص و تزریق‌پذیر؛ لایهٔ express در routes/internal.js.
 // هر تابع { status, body } برمی‌گرداند. ورودی همیشه اعتبارسنجی سخت‌گیرانه می‌شود (Hub هم قابل‌اعتماد کامل نیست).
 const { isValidTenantId, currentTenant } = require('./context');
+const { normalizeHubUserId } = require('./hubUserId');
 const { SLUG_RE } = require('./registry');
 
 const ROLE_MAP = Object.freeze({ owner: 'owner', admin: 'admin', manager: 'manager', hr: 'hr', employee: 'employee' });
@@ -29,7 +30,7 @@ function createInternalApi({ registry, bindings, index, provisionTenant, runWith
 
   function validateMember(m) {
     if (!ROLE_MAP[m && m.role]) throw new Error('نقش نامعتبر است.');
-    if (typeof m.hub_user_id !== 'string' || !/^[A-Za-z0-9-]{8,64}$/.test(m.hub_user_id)) throw new Error('hub_user_id نامعتبر است.');
+    if (!normalizeHubUserId(m && m.hub_user_id)) throw new Error('hub_user_id نامعتبر است.');
     const n = String(m.full_name || '').trim();
     if (!n || n.length > 120) throw new Error('نام نامعتبر است.');
   }
@@ -77,14 +78,21 @@ function createInternalApi({ registry, bindings, index, provisionTenant, runWith
   function upsertMember(m) {
     const role = ROLE_MAP[m.role];
     if (!role) throw new Error('نقش نامعتبر است.');
-    if (typeof m.hub_user_id !== 'string' || !/^[A-Za-z0-9-]{8,64}$/.test(m.hub_user_id)) throw new Error('hub_user_id نامعتبر است.');
+    if (!normalizeHubUserId(m && m.hub_user_id)) throw new Error('hub_user_id نامعتبر است.');
     const fullName = String(m.full_name || '').trim();
     if (!fullName || fullName.length > 120) throw new Error('نام نامعتبر است.');
     const db = getDb();
-    const existing = db.prepare('SELECT id, role, is_active FROM users WHERE hub_user_id = ?').get(m.hub_user_id);
+    const hubId = normalizeHubUserId(m.hub_user_id);
+    const existing = db.prepare('SELECT id, role, is_active FROM users WHERE hub_user_id = ?').get(hubId);
     const active = m.active === false ? 0 : 1;
     if (existing) {
       usersRepository.updateUser(existing.id, { full_name: fullName, role, is_active: active });
+      // آیدی تلگرام از Hub (ترمیم اتصالی که جوین شده ولی bind در موتور ناقص مانده): فقط اگر معتبر و آزاد باشد
+      const tg = /^\d{1,20}$/.test(String(m.telegram_user_id || '')) ? String(m.telegram_user_id) : null;
+      if (tg) {
+        const holder = db.prepare('SELECT id FROM users WHERE telegram_user_id = ?').get(tg);
+        if (!holder || holder.id === existing.id) usersRepository.updateUser(existing.id, { telegram_user_id: tg });
+      }
       return { id: existing.id, created: false };
     }
     // خط دفاع دوم پلن (R8): Hub سقف را اعمال می‌کند؛ اینجا حتی با Hub مخدوش هم از سقف رد نمی‌شویم.
@@ -92,8 +100,12 @@ function createInternalApi({ registry, bindings, index, provisionTenant, runWith
     if (Number.isInteger(maxMembers) && active && db.prepare('SELECT COUNT(*) AS c FROM users WHERE is_active = 1').get().c >= maxMembers) {
       throw new Error('plan_limit: سقف اعضای پلن پر شده است.');
     }
-    const created = usersRepository.createUser({ telegramUserId: m.telegram_user_id || null, fullName, role });
-    db.prepare('UPDATE users SET hub_user_id = ? WHERE id = ?').run(m.hub_user_id, created.id);
+    // دپارتمان و مدیر مستقیم (اختیاری، فقط هنگام ساخت): از دعوت‌نامه می‌آید؛ مدیر با hub_user_id پیدا می‌شود.
+    const department = typeof m.department === 'string' && m.department.trim() ? m.department.trim().slice(0, 80) : null;
+    const mgrHid = normalizeHubUserId(m.manager_hub_user_id);
+    const mgr = mgrHid ? db.prepare('SELECT id FROM users WHERE hub_user_id = ? AND is_active = 1').get(mgrHid) : null;
+    const created = usersRepository.createUser({ telegramUserId: m.telegram_user_id || null, fullName, role, department, managerId: mgr ? mgr.id : null });
+    db.prepare('UPDATE users SET hub_user_id = ? WHERE id = ?').run(hubId, created.id);
     if (!active) usersRepository.updateUser(created.id, { is_active: 0 });
     return { id: created.id, created: true };
   }

@@ -91,6 +91,7 @@ function getBotHub() {
       sharedToken: config.telegramBotToken,
       sharedSecretHash: config.sharedWebhookSecret ? sha256(config.sharedWebhookSecret) : null,
       encryptionKey: config.engineEncryptionKey,
+      hubClient: require('./hubClient').createHubClient({ baseUrl: config.hubBaseUrl, secret: config.internalApiSecret }),
       log: (e, d) => require('../utils/logger').warn(`tenant_bot_${e}`, d),
     });
   }

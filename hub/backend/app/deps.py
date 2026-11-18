@@ -3,7 +3,7 @@ from dataclasses import dataclass
 
 from fastapi import Cookie, Depends, HTTPException
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, make_transient
 
 from app.config import Settings, get_settings
 from app.database import get_session
@@ -30,6 +30,12 @@ class CompanyContext:
 def get_company_context(slug: str, user: User, session: Session, required_permission: str | None, allowed_statuses: tuple[str, ...] = ("active",)) -> CompanyContext:
     company = session.scalar(select(Company).where(Company.slug == slug))
     membership = session.scalar(select(Membership).where(Membership.company_id == company.id, Membership.user_id == user.id)) if company else None
+    if company is not None and membership is None and user.platform_role == "platform_admin":
+        # The system owner acts as the owner of EVERY company (any status), without becoming a member of it: the membership is
+        # synthetic (id=None, never persisted), so he does not appear in member lists or count against plan limits.
+        membership = Membership(id=None, company_id=company.id, user_id=user.id, role="owner", status="active")
+        make_transient(membership)
+        return CompanyContext(company=company, membership=membership, user=user)
     if company is None or company.status not in allowed_statuses or membership is None or membership.status != "active" or (required_permission is not None and not has_permission(membership.role, required_permission)):
         raise HTTPException(status_code=404, detail="Company not found")
     return CompanyContext(company=company, membership=membership, user=user)

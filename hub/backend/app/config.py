@@ -17,6 +17,15 @@ class Settings(BaseSettings):
     encryption_key: str = Field(min_length=32)
     cors_origins: str = "http://localhost:3000"
     otp_provider: str = "console"
+    # SMS for phone verification (§5): console (dev only) | kavenegar | ghasedak. Key only from env.
+    # The one account that becomes platform owner (system admin) once its email is verified. Empty = nobody is promoted automatically.
+    platform_owner_email: str | None = None
+    sms_provider: str = "console"
+    # Optional LLM for the help assistant (§6). Empty = keyword search only.
+    assistant_llm_api_key: str | None = None
+    assistant_llm_model: str = "claude-haiku-5-5"
+    sms_api_key: str | None = None
+    sms_template: str = "verify"
     shared_bot_username: str | None = None
     shared_bot_token: str | None = None
     shared_webhook_secret: str | None = None
@@ -29,6 +38,7 @@ class Settings(BaseSettings):
     smtp_port: int = 587
     smtp_username: str | None = None
     smtp_password: str | None = None
+    smtp_starttls: bool = True  # false for local catchers such as Mailpit (port 1025, no TLS)
     smtp_from_email: str | None = None
     trusted_proxies: str = ""
     # Attendance-engine integration (R4). All empty = engine not connected (MockEngineClient).
@@ -61,6 +71,8 @@ class Settings(BaseSettings):
                 raise ValueError(f"{name.upper()} must be a strong non-sample secret in production")
         if self.otp_provider == "console":
             raise ValueError("OTP_PROVIDER=console is not allowed in production")
+        if self.sms_provider not in {"kavenegar", "ghasedak"} or not self.sms_api_key:
+            raise ValueError("SMS_PROVIDER (kavenegar|ghasedak) and SMS_API_KEY are required in production: company registration needs phone verification")
         if self.otp_provider == "smtp" and not all((self.smtp_host, self.smtp_username, self.smtp_password, self.smtp_from_email)):
             raise ValueError("SMTP configuration is required when OTP_PROVIDER=smtp")
         if self.backend_public_url and not self.backend_public_url.startswith("https://"):

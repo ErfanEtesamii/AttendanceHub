@@ -262,3 +262,34 @@ test('سیاست حضور از Hub: چند رنج CIDR + حالت + محدوده
   assert.equal(api.patch('polco', { settings: { allowed_network_cidr: '10.0.0.0/8,garbage' } }).status, 400);
   tenancy.runWithTenant(registry.getById('polco'), () => assert.equal(repo.listGeofences().length, 1, 'درخواست رد‌شده چیزی را عوض نکرد'));
 });
+
+test('syncMembers: hub_user_id با فاصله/خط‌جدید trim می‌شود و دوباره‌ارسال کاربر تکراری نمی‌سازد', () => {
+  const { api, registry } = makeApi();
+  api.provision({ id: 'trm', slug: 'trm', owner: { ...OWNER, hub_user_id: ' hub-owner-0009\n' } });
+  const m = { hub_user_id: '\thub-staff-0001 ', full_name: 'کارمند', role: 'manager' };
+  assert.deepEqual(api.syncMembers('trm', { members: [m] }).body, { synced: 1, created: 1 });
+  assert.deepEqual(api.syncMembers('trm', { members: [{ ...m, hub_user_id: 'hub-staff-0001' }] }).body, { synced: 1, created: 0 });
+  assert.equal(api.syncMembers('trm', { members: [{ ...m, hub_user_id: 'bad id' }] }).status, 400);
+  tenancy.runWithTenant(registry.getById('trm'), () => {
+    const rows = getDb().prepare('SELECT hub_user_id FROM users WHERE hub_user_id IS NOT NULL ORDER BY hub_user_id').all().map((r) => r.hub_user_id);
+    assert.deepEqual(rows, ['hub-owner-0009', 'hub-staff-0001']);
+  });
+});
+
+test('syncMembers: department و مدیر مستقیم (manager_hub_user_id) هنگام ساخت اعمال می‌شود؛ مدیر ناشناس نادیده گرفته می‌شود', () => {
+  const { api, registry } = makeApi();
+  api.provision({ id: 'dpt', slug: 'dpt', owner: { ...OWNER, hub_user_id: 'hub-owner-0010' } });
+  api.syncMembers('dpt', { members: [{ hub_user_id: 'hub-mgr-00001', full_name: 'سرپرست', role: 'manager' }] });
+  api.syncMembers('dpt', { members: [
+    { hub_user_id: 'hub-emp-00001', full_name: 'کارمند ۱', role: 'employee', department: '  مالی ', manager_hub_user_id: 'hub-mgr-00001' },
+    { hub_user_id: 'hub-emp-00002', full_name: 'کارمند ۲', role: 'employee', manager_hub_user_id: 'hub-nobody-01' },
+  ] });
+  tenancy.runWithTenant(registry.getById('dpt'), () => {
+    const db = getDb();
+    const mgrId = db.prepare("SELECT id FROM users WHERE hub_user_id = 'hub-mgr-00001'").get().id;
+    const e1 = db.prepare("SELECT department, manager_id FROM users WHERE hub_user_id = 'hub-emp-00001'").get();
+    const e2 = db.prepare("SELECT department, manager_id FROM users WHERE hub_user_id = 'hub-emp-00002'").get();
+    assert.deepEqual({ ...e1 }, { department: 'مالی', manager_id: mgrId });
+    assert.deepEqual({ ...e2 }, { department: null, manager_id: null });
+  });
+});

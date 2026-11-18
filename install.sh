@@ -37,10 +37,13 @@ SSO_SECRET=$(rnd)
 ENGINE_ENCRYPTION_KEY=$(rnd)
 ADMIN_SESSION_SECRET=$(rnd)
 SHARED_WEBHOOK_SECRET=$(rnd)
+# مالک سیستم: حسابی با این ایمیل (پس از تأیید ایمیل) مالک کل پلتفرم می‌شود و پنل مالک سیستم را می‌بیند.
+PLATFORM_OWNER_EMAIL=etesami.er@gmail.com
 # توکن بات تلگرام (اختیاری؛ برای کار بات مشترک لازم است): SHARED_BOT_TOKEN=... و SHARED_BOT_USERNAME=...
 ENV
   chmod 600 .env.local
 fi
+grep -q "^PLATFORM_OWNER_EMAIL=" .env.local || echo "PLATFORM_OWNER_EMAIL=etesami.er@gmail.com" >> .env.local
 if [ "$WITH_ENGINE" = 1 ]; then
   addenv() { grep -q "^$1=" .env.local || echo "$1=$2" >> .env.local; }
   addenv ENGINE_BASE_URL "http://engine:3100"
@@ -65,6 +68,7 @@ cat <<MSG
   سایت (Hub):        http://localhost:3000
   API بک‌اند:         http://localhost:8000/api/v1/health
 $([ "$WITH_ENGINE" = 1 ] && echo "  موتور حضور:         http://localhost:3100")
+  ایمیل‌های توسعه (دعوت‌نامه و ...) در Mailpit:  http://localhost:8025
   کد تأیید ایمیل (OTP) در حالت توسعه در لاگ بک‌اند چاپ می‌شود:
       ./install.sh --logs      (دنبال «OTP» بگردید)
   توقف: ./install.sh --stop     حذف کامل: ./install.sh --reset

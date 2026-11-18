@@ -41,6 +41,7 @@ const config = {
   engineEncryptionKey: process.env.ENGINE_ENCRYPTION_KEY || '',
   // R4: راز HMAC سرویس‌به‌سرویس و راز SSO (جدا از هم؛ حداقل ۳۲ نویسه)
   internalApiSecret: process.env.INTERNAL_API_SECRET || '',
+  hubBaseUrl: process.env.HUB_BASE_URL || '', // برای بات: بازخرید لینک جوین کارمند از Hub (امضاشده با INTERNAL_API_SECRET)
   ssoSecret: process.env.SSO_SECRET || '',
   // R2: دامنهٔ پایهٔ زیردامنه‌ای شرکت‌ها (مثلاً attend.example.com ⇒ <slug>.attend.example.com). رابط‌های UI مسیرهای مطلق (/api، /admin) دارند، پس حالت زیردامنه برای UI الزامی است؛ حالت /c/<slug> برای API/تست.
   tenantBaseDomain: (process.env.TENANT_BASE_DOMAIN || '').toLowerCase(),

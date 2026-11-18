@@ -2,6 +2,8 @@
 
 - [ ] Set strong, unique `JWT_SECRET` and `ENCRYPTION_KEY` values (at least 32 characters).
 - [ ] Configure a real OTP provider; `OTP_PROVIDER=console` is rejected in production.
+- [ ] Configure SMS (`SMS_PROVIDER=kavenegar|ghasedak`, `SMS_API_KEY`, `SMS_TEMPLATE`); the service refuses to start in production without it (company creation needs a verified mobile number). Send one real test SMS before launch: the provider calls are not verified against the live APIs.
+- [ ] Configure SMTP for invitation emails; without it invitations return 503 in production (dev uses Mailpit).
 - [ ] Set the public `CORS_ORIGINS`, `APP_PUBLIC_URL`, trusted reverse proxy and HTTPS termination.
 - [ ] Run `alembic upgrade head`, then `python scripts/seed_farazhonar.py` if the default tenant is wanted.
 - [ ] Run backend tests, frontend lint/typecheck/build and the CI secret scan.

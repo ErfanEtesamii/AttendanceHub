@@ -8,6 +8,7 @@ const hopByHopHeaders = new Set(["connection", "keep-alive", "proxy-authenticate
 async function proxy(request: NextRequest, { params }: { params: Promise<{ path: string[] }> }) {
   const { path } = await params;
   if (!path.length || path.some((segment) => !segment || segment === "." || segment === ".." || segment.includes("/") || segment.includes("\\"))) return new Response("Invalid path", { status: 400 });
+  if (path[0] === "internal") return new Response("Not found", { status: 404 }); // service-to-service API (engine→Hub): never exposed to browsers
   const headers = new Headers();
   for (const name of allowedRequestHeaders) { const value = request.headers.get(name); if (value) headers.set(name, value); }
   const forwardedFor = request.headers.get("x-forwarded-for");

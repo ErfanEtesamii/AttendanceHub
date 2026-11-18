@@ -30,6 +30,22 @@ def sign_internal_request(secret: str, method: str, path: str, body: str, *, tim
     return {"X-Hub-Timestamp": str(ts), "X-Hub-Nonce": nonce, "X-Hub-Signature": signature}
 
 
+def verify_internal_request(secret: str, method: str, path: str, body: str, headers, *, now: float | None = None, max_skew: int = 300) -> bool:
+    """Engine -> Hub direction (same canonical form, X-Engine-* headers). Stateless: replay is harmless because every
+    operation behind it is single-use (join tokens)."""
+    if len(secret or "") < 32:
+        return False
+    try:
+        ts = int(headers.get("x-engine-timestamp", ""))
+    except ValueError:
+        return False
+    nonce, sig = headers.get("x-engine-nonce", ""), headers.get("x-engine-signature", "")
+    if not nonce or abs((time.time() if now is None else now) - ts) > max_skew:
+        return False
+    canonical = "\n".join([method.upper(), path, str(ts), nonce, hashlib.sha256(body.encode()).hexdigest()])
+    return hmac.compare_digest(hmac.new(secret.encode(), canonical.encode(), hashlib.sha256).hexdigest(), sig)
+
+
 def issue_sso_token(secret: str, tenant_id: str, hub_user_id: str, *, ttl_seconds: int = 60, now: float | None = None, jti: str | None = None) -> str:
     if len(secret) < 32:
         raise ValueError("SSO secret must be at least 32 characters")

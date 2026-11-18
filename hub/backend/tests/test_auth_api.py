@@ -72,11 +72,22 @@ def test_register_verify_session_and_logout_all(monkeypatch: pytest.MonkeyPatch,
             )
             assert refused_draft.status_code == 422
 
-            company = client.post(
-                "/api/v1/companies",
-                headers={"origin": "http://localhost:3000"},
-                json={"name": "Zero Point", "slug": slug, "mode": "location", "latitude": 0, "longitude": 0, "radius_meters": 20},
-            )
+            body = {"name": "Zero Point", "slug": slug, "mode": "location", "latitude": 0, "longitude": 0, "radius_meters": 20}
+            blocked = client.post("/api/v1/companies", headers={"origin": "http://localhost:3000"}, json=body)
+            assert blocked.status_code == 403 and blocked.json()["detail"] == "phone_verification_required", blocked.text  # §5: email alone is not enough
+            import app.routers.phone as phone_router
+            sms_codes: list[str] = []
+
+            class FakeSms:
+                def send_otp(self, phone: str, code: str) -> None:
+                    sms_codes.append(code)
+
+            monkeypatch.setattr(phone_router, "get_sms_provider", lambda settings: FakeSms())
+            monkeypatch.setattr(phone_router, "sms_available", lambda settings: True)
+            phone = "091" + str(int(suffix[:8], 16) % 10**8).zfill(8)
+            assert client.post("/api/v1/auth/phone/request", headers={"origin": "http://localhost:3000"}, json={"phone": phone}).status_code == 202
+            assert client.post("/api/v1/auth/phone/verify", headers={"origin": "http://localhost:3000"}, json={"phone": phone, "code": sms_codes[-1]}).status_code == 200
+            company = client.post("/api/v1/companies", headers={"origin": "http://localhost:3000"}, json=body)
             assert company.status_code == 201, company.text
             assert client.get("/api/v1/companies/draft").json()["payload"] == {}
             policy = client.get(f"/api/v1/companies/{slug}/attendance-policy")
@@ -190,10 +201,13 @@ def test_register_verify_session_and_logout_all(monkeypatch: pytest.MonkeyPatch,
                 members = other_client.get(f"/api/v1/companies/{slug}/members")
                 assert members.status_code == 200, members.text
                 assert all("email" not in item for item in members.json())
+                with SessionLocal() as session:  # an active member can no longer be invited again (round 3 §4): drop the membership so the real flow runs
+                    session.query(Membership).filter_by(company_id=target_company.id, user_id=other.id).delete()
+                    session.commit()
                 invitation_links: list[str] = []
 
                 class InvitationMailer:
-                    def send(self, recipient: str, url: str) -> None:
+                    def send(self, recipient: str, url: str, **context: object) -> None:
                         assert recipient == other_email
                         invitation_links.append(url)
 
