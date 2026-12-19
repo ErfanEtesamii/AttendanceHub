@@ -10,9 +10,9 @@ const path = require('path');
 const crypto = require('crypto');
 const { Transform } = require('stream');
 const { pipeline } = require('stream/promises');
-const config = require('../config');
 const settingsRepository = require('../repositories/settingsRepository');
 const { sanitizeText } = require('../utils/sanitize');
+const { attachmentsDir } = require('../tenancy/tenantConfig');
 
 const ID_RE = /^[0-9a-f]{32}$/;
 const SIGNATURES = [
@@ -24,7 +24,7 @@ const SIGNATURES = [
 const fail = (code, error) => ({ ok: false, code, error });
 const allowedTypes = () => settingsRepository.getAll().leaveAttachmentTypes.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
 const maxBytes = () => settingsRepository.getAll().leaveAttachmentMaxKb * 1024;
-const dir = () => config.attachmentsDir;
+const dir = () => attachmentsDir();
 
 // نام فایل روی دیسک؛ فقط شناسه‌ی معتبر (۳۲ hex) ⇒ مسیر داخل پوشه، وگرنه null (جلوی path traversal)
 function pathOf(id) {

@@ -13,3 +13,5 @@ htmlcov/
 backend/.venv/
 backend/uploads/
 backend/.local-pg-test/
+frontend/test-results/
+frontend/playwright-report/

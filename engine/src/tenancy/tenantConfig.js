@@ -1,6 +1,7 @@
 // تنظیمات مؤثر «شرکت جاری» (R2). در حالت تک‌شرکتی یا شرکت legacy همان config سراسری؛
 // در شرکت معمولی مقدارها از DB همان شرکت می‌آیند و نبودنشان fail-closed است (هرگز پیش‌فرض شرکت دیگر نمی‌شود).
 const crypto = require('crypto');
+const path = require('path');
 const config = require('../config');
 const { currentTenant } = require('./context');
 
@@ -66,4 +67,22 @@ function botToken() {
   return config.telegramBotToken;
 }
 
-module.exports = { botToken, allowedNetworkCidr, miniAppUrl, pathPrefix, sessionSecret, sessionCookiePath, publicOrigin };
+// زیرپوشه‌ی جدا به‌ازای هر tenant.id زیر یک مسیر پایه (مطابق الگوی backups/<tenant.id> در connectionManager.js)؛
+// legacy/تک‌شرکتی = خودِ مسیر پایه، بدون تغییر (سازگار با استقرار موجود Farazhonar).
+function tenantPath(baseDir) {
+  if (!baseDir) return baseDir;
+  const t = activeTenant();
+  return !t || t.kind === 'legacy' ? baseDir : path.join(baseDir, t.id);
+}
+
+// پوشه‌ی پیوست‌ها/عکس‌های شرکت: تا پیوست‌های شرکت‌ها قاطی نشوند.
+function attachmentsDir() {
+  return tenantPath(config.attachmentsDir);
+}
+
+// پوشه‌ی بک‌آپ روزانه‌ی شرکت: وگرنه چند شرکت در یک دقیقه یک نام فایل یکسان می‌سازند و بک‌آپ هم‌دیگر را بازنویسی می‌کنند.
+function backupDir() {
+  return tenantPath(config.monitor.backupDir);
+}
+
+module.exports = { botToken, allowedNetworkCidr, miniAppUrl, pathPrefix, sessionSecret, sessionCookiePath, publicOrigin, tenantPath, attachmentsDir, backupDir };

@@ -6,6 +6,10 @@ const { verifyRequest, createNonceStore } = require('../../tenancy/internalAuth'
 const { createInternalApi } = require('../../tenancy/internalApi');
 const { provisionTenant } = require('../../tenancy/provisioning');
 const { getDb } = require('../../db/connection');
+const { miniAppUrl } = require('../../tenancy/tenantConfig');
+
+// آدرس Mini App همین شرکت، بدون نیاز به ردیف واقعی registry (برای دکمه‌ی منوی بات هنگام ثبت/تعویض بات).
+const miniAppUrlFor = (id, slug) => tenancy.runWithTenant({ id, slug, kind: 'own' }, () => miniAppUrl());
 
 function createInternalRouter({ registrar = null } = {}) {
   const { openDatabase } = require('../../db/connection');
@@ -33,12 +37,12 @@ function createInternalRouter({ registrar = null } = {}) {
   });
   const send = (res, out) => res.status(out.status).json(out.body);
   const reg = () => registrar || require('../../tenancy/botRegistrar').createBotRegistrar({
-    api: require('../../tenancy/telegramApi').createTelegramApi(), bindings: tenancy.getBindings(), publicBaseUrl: config.publicBaseUrl });
+    api: require('../../tenancy/telegramApi').createTelegramApi({ proxyUrl: config.telegramProxyUrl }), bindings: tenancy.getBindings(), publicBaseUrl: config.publicBaseUrl });
   router.post('/tenants', async (req, res) => {
     const out = api.provision(req.body);
     const bot = req.body && req.body.bot;
     if (out.status < 300 && bot && bot.mode === 'dedicated') {
-      const r = await reg().registerDedicated(req.body.id, { token: bot.token, secret: bot.webhook_secret });
+      const r = await reg().registerDedicated(req.body.id, { token: bot.token, secret: bot.webhook_secret, menuButtonUrl: miniAppUrlFor(req.body.id, req.body.slug) });
       out.body.webhook = r.ok ? { status: 'registered', username: r.username } : { status: 'failed', error: r.error };
     }
     send(res, out);
@@ -50,7 +54,7 @@ function createInternalRouter({ registrar = null } = {}) {
     const b = req.body || {};
     if (b.mode === 'shared') { tenancy.getBindings().setShared(t.id); return send(res, { status: 200, body: { mode: 'shared' } }); }
     if (b.mode !== 'dedicated') return send(res, { status: 400, body: { error: 'mode نامعتبر' } });
-    const r = await reg().registerDedicated(t.id, { token: b.token, secret: b.webhook_secret });
+    const r = await reg().registerDedicated(t.id, { token: b.token, secret: b.webhook_secret, menuButtonUrl: miniAppUrlFor(t.id, t.slug) });
     return send(res, r.ok ? { status: 200, body: { mode: 'dedicated', username: r.username } } : { status: 502, body: { error: r.error } });
   });
   router.patch('/tenants/:id', (req, res) => send(res, api.patch(req.params.id, req.body || {})));

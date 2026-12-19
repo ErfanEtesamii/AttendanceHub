@@ -12,7 +12,8 @@ from app.deps import current_user
 from app.platform_settings import setting_value
 from app import invitations as inv_svc
 from app.plans import LIMIT_KEYS, PLANS, company_limits, effective_limits, limits_for, policy_within_limits
-from app.schemas import CompanyLimitsInput, CompanyPlanInput, CompanyStatusInput, PlatformSettingsInput
+from app.schemas import CompanyFeaturesInput, CompanyLimitsInput, CompanyPlanInput, CompanyStatusInput, PlatformSettingsInput
+from app.feature_catalog import enable as enable_features
 
 router = APIRouter(prefix="/api/v1/platform", tags=["platform"])
 
@@ -128,6 +129,30 @@ def update_company_plan(slug: str, payload: CompanyPlanInput, user: User = Depen
         session.add(AuditLog(company_id=company.id, actor_id=user.id, action="engine.synced" if synced else "engine.sync_failed"))
         session.commit()
     return {"slug": company.slug, "plan": company.plan, "engine_synced": "n/a" if synced is None else str(synced).lower()}
+
+
+@router.patch("/companies/{slug}/features")
+def update_company_features(slug: str, payload: CompanyFeaturesInput, user: User = Depends(platform_admin), session: Session = Depends(get_session), settings: Settings = Depends(get_settings)) -> dict:
+    """Turn the requested add-ons on for a company. Refuses (422) if any id is not yet implemented (feature_catalog.enable), never silently ships a broken 'soon' feature."""
+    company = session.scalar(select(Company).where(Company.slug == slug))
+    if company is None:
+        raise HTTPException(status_code=404, detail="Company not found")
+    try:
+        enabled = enable_features(payload.features)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    old = company.features or []
+    company.features = enabled or None
+    session.add(AuditLog(company_id=company.id, actor_id=user.id, action=f"company.features_changed:{','.join(old)}->{','.join(enabled)}"))
+    session.commit()
+    engine = get_engine_client(settings)
+    synced = None
+    if engine is not None and company.status in {"active", "suspended"}:
+        holder: list = []
+        synced = bool(try_call(lambda: holder.append(reconcile_company(session, engine, company))) and holder[0].ok)
+        session.add(AuditLog(company_id=company.id, actor_id=user.id, action="engine.synced" if synced else "engine.sync_failed"))
+        session.commit()
+    return {"slug": company.slug, "features": company.features or [], "engine_synced": "n/a" if synced is None else str(synced).lower()}
 
 
 def _usage(session: Session, company: Company) -> dict[str, int]:

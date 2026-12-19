@@ -4,6 +4,8 @@ import { ThemeToggle } from "@/components/theme-toggle";
 import { BrandMark } from "@/components/landing/brand-mark";
 import { HeroBoard } from "@/components/landing/hero-board";
 import { MethodTabs } from "@/components/landing/method-tabs";
+import { FeaturePicker } from "@/components/landing/feature-picker";
+import { ScrollReveal } from "@/components/landing/scroll-reveal";
 import "./landing.css";
 
 // ارقام پلن‌ها باید با hub/backend/app/plans.py یکی بماند.
@@ -42,9 +44,11 @@ export default function Home() {
       </header>
 
       <section className="lp-hero">
+        <div className="lp-orb lp-orb-a" aria-hidden="true" />
+        <div className="lp-orb lp-orb-b" aria-hidden="true" />
         <div className="lp-wrap lp-hero-in">
           <div className="lp-hero-copy">
-            <h1>ببینید چه کسی سر&nbsp;کار است؛ بی‌پیگیری و بی‌اکسل</h1>
+            <h1>ببینید چه کسی سر&nbsp;کار است؛ <span className="lp-grad">بی‌پیگیری و بی‌اکسل</span></h1>
             <p>کارمندان ورود و خروج را از تلگرام ثبت می‌کنند. شما همه‌ی تیم را در یک تابلوی زنده می‌بینید و گزارش پایان ماه خودش آماده است.</p>
             <div className="lp-cta">
               <Link href="/register" className="lp-solid lp-big">ساخت شرکت، رایگان</Link>
@@ -121,6 +125,7 @@ export default function Home() {
               </article>
             ))}
           </div>
+          <FeaturePicker basePriceLabel="قیمت پلن پایه" />
         </div>
       </section>
 
@@ -153,6 +158,7 @@ export default function Home() {
         </div>
       </footer>
       <ThemeToggle />
+      <ScrollReveal />
     </main>
   );
 }

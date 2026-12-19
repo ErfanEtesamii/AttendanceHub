@@ -106,6 +106,20 @@ test('کاربر عضو دو شرکت: انتخاب شرکت، و رد انتخ�
   assert.equal(r.tenant, 'co-y');
 });
 
+test('کیبورد انتخاب‌شرکت: نام نمایشی به‌جای slug؛ بدون نام ⇒ همان slug', async () => {
+  const { registry, hub, made } = setup();
+  registry.create({ id: 'co-named', slug: 'co-named', name: 'شرکت نمونه' });
+  registry.create({ id: 'co-unnamed', slug: 'co-unnamed' });
+  for (const id of ['co-named', 'co-unnamed']) tenancy.runWithTenant({ id }, () => usersRepository.createUser({ telegramUserId: '77', fullName: id, role: 'employee' }));
+  const S = 'shared-secret-0123456789';
+  assert.equal((await hub.handleUpdate('shared', msg(20, 77), S)).status, 'choose');
+  const kb = made[0].sent.at(-1).extra.reply_markup.inline_keyboard.flat();
+  assert.deepEqual(kb.map((b) => b.text), ['شرکت نمونه', 'co-unnamed']);
+  const cb = (id, data) => ({ update_id: id, callback_query: { id: 'q', data, from: { id: 77, is_bot: false }, message: { chat: { id: 77 } } } });
+  await hub.handleUpdate('shared', cb(21, 'tsel:co-named'), S);
+  assert.match(made[0].sent.at(-1).text, /شرکت فعال: شرکت نمونه/);
+});
+
 test('بات اختصاصی: توکن رمزشده ذخیره می‌شود؛ webhook فقط به همان شرکت می‌رود؛ شرکت معلق ۴۰۴', async () => {
   const { registry, bindings, hub, made } = setup();
   registry.create({ id: 'co-d', slug: 'co-d' });

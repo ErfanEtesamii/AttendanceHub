@@ -14,15 +14,21 @@ function createRegistry(db) {
     created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
     updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
   )`);
+  // نام نمایشی شرکت (برای کیبورد انتخاب‌شرکت بات مشترک و پیام‌های join؛ قبلاً فقط slug نشان داده می‌شد).
+  // ردیف‌های قدیمی بدون این ستون: name = NULL ⇒ فراخوانی‌کننده‌ها به slug برمی‌گردند (نام نمایشی ارائه نشده).
+  if (!db.prepare('PRAGMA table_info(tenants)').all().some((c) => c.name === 'name')) {
+    db.exec('ALTER TABLE tenants ADD COLUMN name TEXT');
+  }
 
   const row = (r) => (r ? { ...r, plan_limits: r.plan_limits ? JSON.parse(r.plan_limits) : null } : null);
 
   return {
-    create({ id, slug, kind = 'own', planLimits = null }) {
+    create({ id, slug, kind = 'own', planLimits = null, name = null }) {
       if (!isValidTenantId(id)) throw new Error('شناسهٔ شرکت نامعتبر است.');
       if (!SLUG_RE.test(slug)) throw new Error('slug نامعتبر است.');
       if (!['own', 'legacy'].includes(kind)) throw new Error('نوع شرکت نامعتبر است.');
-      db.prepare('INSERT INTO tenants (id, slug, kind, plan_limits) VALUES (?, ?, ?, ?)').run(id, slug, kind, planLimits ? JSON.stringify(planLimits) : null);
+      const trimmedName = typeof name === 'string' && name.trim() ? name.trim().slice(0, 160) : null;
+      db.prepare('INSERT INTO tenants (id, slug, kind, plan_limits, name) VALUES (?, ?, ?, ?, ?)').run(id, slug, kind, planLimits ? JSON.stringify(planLimits) : null, trimmedName);
       return this.getById(id);
     },
     getById: (id) => row(db.prepare('SELECT * FROM tenants WHERE id = ?').get(String(id))),
@@ -33,6 +39,10 @@ function createRegistry(db) {
     },
     setPlanLimits(id, limits) {
       db.prepare("UPDATE tenants SET plan_limits = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?").run(limits ? JSON.stringify(limits) : null, id);
+    },
+    setName(id, name) {
+      const trimmedName = typeof name === 'string' && name.trim() ? name.trim().slice(0, 160) : null;
+      db.prepare("UPDATE tenants SET name = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?").run(trimmedName, id);
     },
     listActive: () => db.prepare("SELECT * FROM tenants WHERE status = 'active' ORDER BY created_at").all().map(row),
   };

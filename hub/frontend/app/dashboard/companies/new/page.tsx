@@ -5,6 +5,7 @@ import Link from "next/link";
 import { z } from "zod";
 import { Card, PageHeader, Badge } from "@/components/ui/kit";
 import { PhoneVerify } from "@/components/phone-verify";
+import { api } from "@/lib/api";
 import LocationPickerMap from "../../../../components/location-picker-map";
 
 import fa from "../../../../messages/fa.json";
@@ -37,6 +38,7 @@ type WizardData = {
   bot_mode: BotMode;
   dedicated_token: string;
   terms_accepted: boolean;
+  selected_features: string[];
 };
 
 const initialData: WizardData = {
@@ -44,7 +46,7 @@ const initialData: WizardData = {
   phone: "", registration_id: "", timezone: "Asia/Tehran", weekend_days: [4],
   half_day_weekdays: [3], work_start: "09:00", work_end: "17:00", late_grace_minutes: 15,
   mode: "ip", allowed_cidr: "", extra_ip_ranges: [], extra_geofences: [], latitude: "", longitude: "", radius_meters: 100,
-  bot_mode: "shared", dedicated_token: "", terms_accepted: false,
+  bot_mode: "shared", dedicated_token: "", terms_accepted: false, selected_features: [],
 };
 
 const companySchema = z.object({
@@ -175,7 +177,7 @@ export default function NewCompanyPage() {
     if (!companySchema.safeParse(data).success || !validStep()) { setMessage(t.invalidStep); return; }
     setSubmitting(true);
     setMessage("");
-    const payload = Object.fromEntries(Object.entries(data).filter(([key]) => !["terms_accepted", "extra_ip_ranges", "extra_geofences"].includes(key)));
+    const payload = Object.fromEntries(Object.entries(data).filter(([key]) => !["terms_accepted", "extra_ip_ranges", "extra_geofences", "selected_features"].includes(key)));
     const response = await fetch("/api/v1/companies", {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -187,6 +189,7 @@ export default function NewCompanyPage() {
         longitude: data.mode === "location" ? Number(data.longitude) : null,
         radius_meters: data.mode === "location" ? data.radius_meters : null,
         dedicated_token: data.bot_mode === "dedicated" ? data.dedicated_token : null,
+        requested_features: data.selected_features,
       }),
     }).catch(() => null);
     if (response?.status === 403 && (await response.clone().json().catch(() => ({}))).detail === "phone_verification_required") { setSubmitting(false); setPhoneOk(false); return; }
@@ -334,6 +337,7 @@ export default function NewCompanyPage() {
             <h2>{t.review}</h2>
             {([[1, t.name, data.name], [1, t.slug, data.slug], [2, "ساعت کار", `${data.work_start} – ${data.work_end}`], [3, t.mode, data.mode === "ip" ? `${t.ip}: ${data.allowed_cidr}` : `${t.location} (${data.radius_meters}m)`], [4, t.bot, data.bot_mode === "shared" ? t.sharedBot : t.dedicatedBot]] as [number, string, string][]).map(([n, l, v]) => (
               <div key={l} className="header-actions"><span className="muted">{l}</span><b dir="auto">{v}</b><button type="button" className="btn ghost" onClick={() => go(n)}>ویرایش</button></div>))}
+            <RegisterFeaturePicker selected={data.selected_features} onChange={(ids) => update("selected_features", ids)} />
             <label className="field"><span><input type="checkbox" checked={data.terms_accepted} onChange={(e) => update("terms_accepted", e.target.checked)} /> {t.terms}</span></label>
             <Link href="/terms" target="_blank">{t.termsLink}</Link>
           </>}
@@ -346,6 +350,32 @@ export default function NewCompanyPage() {
           </div>
         </div>
       </Card>
+    </div>
+  );
+}
+
+
+type CatalogFeature = { id: string; name: string; description: string; monthly_price_toman: number; status: "available" | "soon" };
+
+function RegisterFeaturePicker({ selected, onChange }: { selected: string[]; onChange: (ids: string[]) => void }) {
+  const [catalog, setCatalog] = useState<CatalogFeature[] | null>(null);
+  useEffect(() => { api<CatalogFeature[]>("/companies/features-catalog").then(setCatalog).catch(() => setCatalog([])); }, []);
+  if (!catalog || catalog.length === 0) return null;
+  const total = catalog.filter((f) => selected.includes(f.id)).reduce((sum, f) => sum + f.monthly_price_toman, 0);
+  function toggle(id: string) {
+    onChange(selected.includes(id) ? selected.filter((x) => x !== id) : [...selected, id]);
+  }
+  return (
+    <div className="field">
+      <span>امکانات اضافه (اختیاری)</span>
+      {catalog.map((f) => (
+        <label key={f.id} className="header-actions" style={{ opacity: f.status === "soon" ? 0.55 : 1 }}>
+          <input type="checkbox" disabled={f.status === "soon"} checked={selected.includes(f.id)} onChange={() => toggle(f.id)} />
+          <span className="muted">{f.name}{f.status === "soon" ? " (به‌زودی)" : ""}</span>
+          <b dir="auto">{f.monthly_price_toman.toLocaleString("fa-IR")} ت/ماه</b>
+        </label>
+      ))}
+      {selected.length > 0 && <p className="muted">جمع امکانات اضافه: {total.toLocaleString("fa-IR")} تومان در ماه (پس از ثبت، فعال‌سازی نهایی با تأیید پشتیبانی است)</p>}
     </div>
   );
 }

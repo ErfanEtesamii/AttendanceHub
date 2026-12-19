@@ -76,9 +76,9 @@ def reconcile_company(session: Session, engine: HttpEngineClient, company: Compa
         if exc.status != 404:
             res.ok, res.error = False, f"health_{exc.status}"
             return res
-        engine.provision_company(tid, company.slug, {"hub_user_id": str(owner[1].id), "full_name": owner[1].name, "role": "owner"}, plan_limits=company_limits(company), **{k: v for k, v in policy_payload(session, company).items() if k == "location_policy"})
+        engine.provision_company(tid, company.slug, {"hub_user_id": str(owner[1].id), "full_name": owner[1].name, "role": "owner"}, plan_limits=company_limits(company), features=company.features or [], **{k: v for k, v in policy_payload(session, company).items() if k == "location_policy"})
         res.steps.append("provisioned")
-    engine.patch_tenant(tid, plan_limits=company_limits(company), status=ENGINE_STATUS[company.status], **policy_payload(session, company))
+    engine.patch_tenant(tid, plan_limits=company_limits(company), features=company.features or [], status=ENGINE_STATUS[company.status], **policy_payload(session, company))
     res.steps.append("status+plan+policy")
     from app.models import TelegramIdentity
     tg = {i.user_id: i.telegram_user_id for i in session.scalars(select(TelegramIdentity).where(TelegramIdentity.user_id.in_([u.id for _, u in rows])))}

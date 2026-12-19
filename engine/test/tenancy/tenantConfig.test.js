@@ -67,3 +67,21 @@ test('آدرس Mini App و پنل شرکت از slug ساخته می‌شود', 
     assert.equal(as({ id: 'alpha', slug: 'alpha' }, () => panelLinks.miniAppLink({ view: 'plan' })), 'https://hub.example.com/c/alpha/?view=plan');
   } finally { config.publicBaseUrl = ''; }
 });
+
+test('پوشه‌ی پیوست/بک‌آپ: هر شرکت زیرپوشه‌ی جدا، legacy/تک‌شرکتی = مسیر سراسری بدون تغییر', () => {
+  assert.equal(as({ id: 'alpha', slug: 'alpha' }, () => tc.attachmentsDir()), path.join(config.attachmentsDir, 'alpha'));
+  assert.equal(as({ id: 'beta', slug: 'beta' }, () => tc.attachmentsDir()), path.join(config.attachmentsDir, 'beta'));
+  assert.notEqual(as({ id: 'alpha', slug: 'alpha' }, () => tc.attachmentsDir()), as({ id: 'beta', slug: 'beta' }, () => tc.attachmentsDir()));
+  assert.equal(as({ id: 'fh', slug: 'fh', kind: 'legacy' }, () => tc.attachmentsDir()), config.attachmentsDir);
+  assert.equal(as({ id: 'alpha', slug: 'alpha' }, () => tc.backupDir()), path.join(config.monitor.backupDir, 'alpha'));
+  assert.equal(as({ id: 'fh', slug: 'fh', kind: 'legacy' }, () => tc.backupDir()), config.monitor.backupDir);
+  config.multiTenant = false;
+  assert.equal(tc.attachmentsDir(), config.attachmentsDir, 'بدون tenant فعال (تک‌شرکتی) = مسیر سراسری');
+  assert.equal(tc.backupDir(), config.monitor.backupDir);
+});
+
+test('tenantPath: مسیر خالی/پوشه‌ی غیرفعال دست‌نخورده می‌ماند', () => {
+  assert.equal(as({ id: 'alpha', slug: 'alpha' }, () => tc.tenantPath('')), '');
+  assert.equal(as({ id: 'alpha', slug: 'alpha' }, () => tc.tenantPath(null)), null);
+  assert.equal(as({ id: 'alpha', slug: 'alpha' }, () => tc.tenantPath('/offsite')), path.join('/offsite', 'alpha'));
+});

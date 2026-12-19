@@ -41,8 +41,10 @@ class HttpEngineClient:
             raise EngineError(resp.status_code, resp.text[:200])
         return resp.json()
 
-    def provision_company(self, tenant_id: str, slug: str, owner: dict, *, settings: dict | None = None, bot: dict | None = None, plan_limits: dict | None = None, location_policy: dict | None = None) -> dict:
-        payload = {"id": tenant_id, "slug": slug, "owner": owner, "settings": settings or {}, "bot": bot or {"mode": "shared"}, "plan_limits": plan_limits}
+    def provision_company(self, tenant_id: str, slug: str, owner: dict, *, name: str | None = None, settings: dict | None = None, bot: dict | None = None, plan_limits: dict | None = None, location_policy: dict | None = None, features: list[str] | None = None) -> dict:
+        payload = {"id": tenant_id, "slug": slug, "owner": owner, "settings": settings or {}, "bot": bot or {"mode": "shared"}, "plan_limits": plan_limits, "features": features or []}
+        if name is not None:
+            payload["name"] = name
         if location_policy is not None:
             payload["location_policy"] = location_policy
         return self._call("POST", "/internal/v1/tenants", payload)

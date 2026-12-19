@@ -8,17 +8,34 @@ import { useToast } from "@/components/ui/toast";
 import { api } from "@/lib/api";
 import { useSlug } from "@/lib/use-slug";
 
-type Mode = "ip" | "location";
+type Mode = "ip" | "location" | "ip_or_location" | "ip_and_location" | "any";
 type IpRange = { cidr: string; label: string };
 type Fence = { name: string; latitude: string; longitude: string; radius_meters: number };
 type Policy = { mode: Mode; allowed_cidr: string | null; latitude: string | null; longitude: string | null; radius_meters: number | null; ip_ranges: { cidr: string; label: string | null }[]; geofences: { name: string; latitude: number | string; longitude: number | string; radius_meters: number }[] };
 type Audit = { action: string; created_at: string };
-type TestResult = { allowed: boolean; reason: string; distance_meters?: number | null };
+type TestResult = { allowed: boolean; reason: string; distance_meters?: number | null; ip_allowed?: boolean | null; location_allowed?: boolean | null };
+
+const NEEDS_IP: Mode[] = ["ip", "ip_or_location", "ip_and_location"];
+const NEEDS_LOCATION: Mode[] = ["location", "ip_or_location", "ip_and_location"];
 
 const CIDR_RE = /^(\d{1,3}\.){3}\d{1,3}(\/(\d|[12]\d|3[0-2]))?$/;
 const octetsOk = (v: string) => v.split("/")[0].split(".").every((o) => Number(o) <= 255);
-const REASON_FA: Record<string, string> = { within_allowed_network: "اتصال شما داخل شبکه‌ی مجاز است.", outside_allowed_network: "اتصال شما خارج از شبکه‌ی مجاز است.", within_geofence: "موقعیت شما داخل محدوده‌ی مجاز است.", location_rejected: "موقعیت رد شد (خارج از محدوده یا دقت/تازگی ناکافی).", missing_location_fix: "موقعیت دریافت نشد." };
-const MODES: [Mode, string, string, string][] = [["ip", "شبکه‌ی سازمان (IP)", "حضور فقط از شبکه‌ی داخلی شرکت ثبت می‌شود؛ ساده و قابل‌اعتماد برای دفتر.", "live"], ["location", "موقعیت جغرافیایی", "حضور فقط داخل محدوده‌ی تعیین‌شده روی نقشه ثبت می‌شود؛ مناسب شعب و کار میدانی.", "calendar"]];
+const REASON_FA: Record<string, string> = {
+  within_allowed_network: "اتصال شما داخل شبکه‌ی مجاز است.",
+  outside_allowed_network: "اتصال شما خارج از شبکه‌ی مجاز است.",
+  within_geofence: "موقعیت شما داخل محدوده‌ی مجاز است.",
+  location_rejected: "موقعیت رد شد (خارج از محدوده یا دقت/تازگی ناکافی).",
+  missing_location_fix: "موقعیت دریافت نشد.",
+  or_mode_failed: "نه از شبکه‌ی مجاز و نه از محدوده‌ی مجاز متصل نیستید.",
+  unrestricted_mode: "این حالت هیچ محدودیتی اعمال نمی‌کند؛ همیشه مجاز است.",
+};
+const MODES: [Mode, string, string, string][] = [
+  ["ip", "شبکه‌ی سازمان (IP)", "حضور فقط از شبکه‌ی داخلی شرکت ثبت می‌شود؛ ساده و قابل‌اعتماد برای دفتر.", "live"],
+  ["location", "موقعیت جغرافیایی", "حضور فقط داخل محدوده‌ی تعیین‌شده روی نقشه ثبت می‌شود؛ مناسب شعب و کار میدانی.", "calendar"],
+  ["ip_or_location", "شبکه یا موقعیت", "کافی است یکی از دو شرط برقرار باشد؛ مناسب تیم‌های دفتری و میدانی با هم.", "broadcast"],
+  ["ip_and_location", "شبکه و موقعیت", "هر دو شرط با هم لازم است؛ سخت‌گیرانه‌ترین حالت.", "system"],
+  ["any", "بدون محدودیت", "هیچ بررسی‌ای انجام نمی‌شود؛ ثبت از هرجا ممکن است. فقط با آگاهی از ریسک آن.", "alert"],
+];
 
 export default function PolicyPage({ params }: { params: Promise<{ slug: string }> }) {
   const slug = useSlug(params);
@@ -29,16 +46,21 @@ export default function PolicyPage({ params }: { params: Promise<{ slug: string 
   const [mode, setMode] = useState<Mode>("ip");
   const [ranges, setRanges] = useState<IpRange[]>([{ cidr: "", label: "شبکه‌ی اصلی" }]);
   const [fences, setFences] = useState<Fence[]>([{ name: "دفتر مرکزی", latitude: "", longitude: "", radius_meters: 100 }]);
+  const [confirmAny, setConfirmAny] = useState(false);
   const [sel, setSel] = useState(0);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [history, setHistory] = useState<Audit[]>([]);
   const [test, setTest] = useState<TestResult | null>(null);
   const [busy, setBusy] = useState<"save" | "test" | null>(null);
 
+  const needsIp = NEEDS_IP.includes(mode);
+  const needsLocation = NEEDS_LOCATION.includes(mode);
+
   const load = useCallback(() => {
     setFailed(false);
     api<Policy>(`${base}/attendance-policy`).then((p) => {
       setMode(p.mode);
+      setConfirmAny(p.mode === "any");
       const r = (p.ip_ranges ?? []).map((x) => ({ cidr: x.cidr, label: x.label ?? "" }));
       setRanges(r.length ? r : [{ cidr: p.allowed_cidr ?? "", label: "شبکه‌ی اصلی" }]);
       const g = (p.geofences ?? []).map((x) => ({ name: x.name, latitude: String(x.latitude), longitude: String(x.longitude), radius_meters: x.radius_meters }));
@@ -51,13 +73,14 @@ export default function PolicyPage({ params }: { params: Promise<{ slug: string 
 
   function validate(): boolean {
     const e: Record<string, string> = {};
-    if (mode === "ip") ranges.forEach((r, i) => { if (!CIDR_RE.test(r.cidr.trim()) || !octetsOk(r.cidr.trim())) e[`ip${i}`] = "IP یا CIDR معتبر وارد کنید، مثل 192.168.10.0/24"; });
-    else fences.forEach((f, i) => {
+    if (needsIp) ranges.forEach((r, i) => { if (!CIDR_RE.test(r.cidr.trim()) || !octetsOk(r.cidr.trim())) e[`ip${i}`] = "IP یا CIDR معتبر وارد کنید، مثل 192.168.10.0/24"; });
+    if (needsLocation) fences.forEach((f, i) => {
       if (!f.name.trim()) e[`n${i}`] = "نام محدوده را بنویسید.";
       if (f.latitude === "" || Math.abs(Number(f.latitude)) > 90) e[`la${i}`] = "عرض بین ‎-۹۰ تا ۹۰.";
       if (f.longitude === "" || Math.abs(Number(f.longitude)) > 180) e[`lo${i}`] = "طول بین ‎-۱۸۰ تا ۱۸۰.";
       if (!(f.radius_meters >= 20 && f.radius_meters <= 5000)) e[`r${i}`] = "شعاع ۲۰ تا ۵۰۰۰ متر.";
     });
+    if (mode === "any" && !confirmAny) e.any = "برای تأیید حالت بدون محدودیت، تیک تأیید را بزنید.";
     setErrors(e);
     return Object.keys(e).length === 0;
   }
@@ -66,7 +89,10 @@ export default function PolicyPage({ params }: { params: Promise<{ slug: string 
     ev.preventDefault();
     if (!validate()) { toast("فیلدهای مشخص‌شده را اصلاح کنید.", true); return; }
     setBusy("save");
-    const body = mode === "ip" ? { mode, ip_ranges: ranges.map((r) => ({ cidr: r.cidr.trim(), label: r.label.trim() || null })) } : { mode, geofences: fences.map((f) => ({ name: f.name.trim(), latitude: Number(f.latitude), longitude: Number(f.longitude), radius_meters: f.radius_meters })) };
+    const body: Record<string, unknown> = { mode };
+    if (needsIp) body.ip_ranges = ranges.map((r) => ({ cidr: r.cidr.trim(), label: r.label.trim() || null }));
+    if (needsLocation) body.geofences = fences.map((f) => ({ name: f.name.trim(), latitude: Number(f.latitude), longitude: Number(f.longitude), radius_meters: f.radius_meters }));
+    if (mode === "any") body.confirm_wide_range = true;
     try {
       const r = await api<{ engine_synced?: string }>(`${base}/attendance-policy`, { method: "PUT", json: body });
       toast(r?.engine_synced === "false" ? "ذخیره شد، ولی همگام‌سازی با موتور ناموفق بود؛ بعداً خودکار تکرار می‌شود." : "سیاست حضور ذخیره شد؛ روی ثبت‌های بعدی اعمال می‌شود.");
@@ -79,7 +105,7 @@ export default function PolicyPage({ params }: { params: Promise<{ slug: string 
     setBusy("test"); setTest(null);
     try {
       let body: Record<string, unknown> = {};
-      if (mode === "location") {
+      if (needsLocation) {
         const pos = await new Promise<GeolocationPosition>((res, rej) => navigator.geolocation.getCurrentPosition(res, rej, { enableHighAccuracy: true, timeout: 10000 }));
         body = { latitude: pos.coords.latitude, longitude: pos.coords.longitude, accuracy_meters: pos.coords.accuracy, timestamp: new Date(pos.timestamp).toISOString() };
       }
@@ -101,8 +127,18 @@ export default function PolicyPage({ params }: { params: Promise<{ slug: string 
       <PageHeader title="سیاست حضور" sub="تعیین کنید کارمندان حضور خود را از کجا می‌توانند ثبت کنند."
         actions={<><button type="button" className="btn ghost" onClick={runTest} disabled={busy !== null} aria-busy={busy === "test"}>آزمایش با اتصال/موقعیت من</button><button className="btn primary" type="submit" disabled={busy !== null} aria-busy={busy === "save"}>ذخیره‌ی سیاست</button></>} />
 
-      {test && <div className="card" role="status" style={{ borderColor: test.allowed ? "var(--green)" : "var(--red)" }}><div className="header-actions" style={{ alignItems: "center" }}>
-        <Badge tone={test.allowed ? "green" : "red"} dot>{test.allowed ? "مجاز" : "غیرمجاز"}</Badge><span>{REASON_FA[test.reason] ?? test.reason}{test.distance_meters == null ? "" : ` · فاصله تا نزدیک‌ترین محدوده: ${Math.round(test.distance_meters).toLocaleString("fa-IR")} متر`}</span></div></div>}
+      {test && <div className="card" role="status" style={{ borderColor: test.allowed ? "var(--green)" : "var(--red)" }}>
+        <div className="header-actions" style={{ alignItems: "center" }}>
+          <Badge tone={test.allowed ? "green" : "red"} dot>{test.allowed ? "مجاز" : "غیرمجاز"}</Badge>
+          <span>{REASON_FA[test.reason] ?? test.reason}{test.distance_meters == null ? "" : ` · فاصله تا نزدیک‌ترین محدوده: ${Math.round(test.distance_meters).toLocaleString("fa-IR")} متر`}</span>
+        </div>
+        {(test.ip_allowed != null || test.location_allowed != null) && (
+          <div className="header-actions" style={{ marginTop: 8, gap: 8 }}>
+            {test.ip_allowed != null && <Badge tone={test.ip_allowed ? "green" : "red"}>شبکه: {test.ip_allowed ? "مجاز" : "غیرمجاز"}</Badge>}
+            {test.location_allowed != null && <Badge tone={test.location_allowed ? "green" : "red"}>موقعیت: {test.location_allowed ? "مجاز" : "غیرمجاز"}</Badge>}
+          </div>
+        )}
+      </div>}
 
       <div className="grid-2" role="radiogroup" aria-label="روش کنترل حضور" style={{ marginBottom: 16 }}>
         {MODES.map(([v, t, d, ic]) => (
@@ -112,7 +148,18 @@ export default function PolicyPage({ params }: { params: Promise<{ slug: string 
         ))}
       </div>
 
-      {mode === "ip" ? (
+      {mode === "any" && (
+        <Card title="بدون محدودیت">
+          <p className="muted u-copy">در این حالت سرور هیچ شبکه یا موقعیتی را بررسی نمی‌کند؛ هر کارمند از هر کجا می‌تواند تردد ثبت کند. قبل از فعال‌کردن، سیاست‌نامه‌ی شرکت و رضایت کارمندان را در نظر بگیرید.</p>
+          <label className="field" style={{ flexDirection: "row", alignItems: "center", gap: 8, display: "flex" }}>
+            <input type="checkbox" checked={confirmAny} onChange={(e) => setConfirmAny(e.target.checked)} />
+            <span>ریسک «بدون محدودیت» را می‌پذیرم و می‌خواهم آن را فعال کنم.</span>
+          </label>
+          {fe("any")}
+        </Card>
+      )}
+
+      {needsIp && (
         <Card title="رنج‌های IP مجاز">
           <div className="stack">
             {ranges.map((r, i) => (
@@ -126,7 +173,9 @@ export default function PolicyPage({ params }: { params: Promise<{ slug: string 
             <p className="muted u-copy">نمونه: <span dir="ltr">192.168.10.0/24</span> یعنی همه‌ی دستگاه‌های آن شبکه‌ی داخلی. برای یک نشانی ثابت، فقط خود IP را بنویسید.</p>
           </div>
         </Card>
-      ) : (
+      )}
+
+      {needsLocation && (
         <div className="grid-2">
           <Card title="محدوده‌های مجاز">
             <div className="stack">

@@ -8,8 +8,8 @@ const path = require('path');
 const crypto = require('crypto');
 const { Transform } = require('stream');
 const { pipeline } = require('stream/promises');
-const config = require('../config');
 const { getDb } = require('../db/connection');
+const { attachmentsDir } = require('../tenancy/tenantConfig');
 
 const MAX_BYTES = 300 * 1024;
 const ID_RE = /^[0-9a-f]{32}$/;
@@ -20,7 +20,7 @@ const SIGNATURES = [
 ];
 const ALLOWED = SIGNATURES.map((s) => s.mime);
 const fail = (code, error) => ({ ok: false, code, error });
-const dir = () => path.join(config.attachmentsDir, 'avatars');
+const dir = () => path.join(attachmentsDir(), 'avatars');
 
 function pathOf(id) {
   return typeof id === 'string' && ID_RE.test(id) ? path.join(dir(), id) : null;

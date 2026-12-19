@@ -114,6 +114,7 @@ function createInternalApi({ registry, bindings, index, provisionTenant, runWith
     provision(body) {
       if (!body || !isValidTenantId(body.id)) return bad('id نامعتبر');
       if (!SLUG_RE.test(String(body.slug || ''))) return bad('slug نامعتبر');
+      if (body.name !== undefined && body.name !== null && (typeof body.name !== 'string' || !body.name.trim() || body.name.length > 160)) return bad('name نامعتبر');
       const owner = body.owner;
       if (!owner || ROLE_MAP[owner.role || 'owner'] !== 'owner') return bad('owner لازم است');
       const bot = body.bot || { mode: 'shared' };
@@ -128,7 +129,7 @@ function createInternalApi({ registry, bindings, index, provisionTenant, runWith
       }
       let res;
       try {
-        res = provisionTenant({ registry, id: body.id, slug: body.slug, planLimits: body.plan_limits || null });
+        res = provisionTenant({ registry, id: body.id, slug: body.slug, planLimits: body.plan_limits || null, name: body.name || null });
         runWithTenant(res.tenant, () => {
           applySettings(body.settings);
           applyLocationPolicy(body.location_policy);
@@ -146,6 +147,10 @@ function createInternalApi({ registry, bindings, index, provisionTenant, runWith
       const t = registry.getById(id);
       if (!t) return { status: 404, body: { error: 'not_found' } };
       try {
+        if (body.name !== undefined) {
+          if (body.name !== null && (typeof body.name !== 'string' || !body.name.trim() || body.name.length > 160)) return bad('name نامعتبر');
+          registry.setName(id, body.name);
+        }
         if (body.plan_limits !== undefined) {
           const lim = body.plan_limits;
           const keys = ['max_members', 'max_geofences', 'max_ip_ranges'];

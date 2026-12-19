@@ -4,6 +4,7 @@
 const fs = require('fs');
 const path = require('path');
 const config = require('../config');
+const { backupDir } = require('../tenancy/tenantConfig');
 const monitorRepository = require('../repositories/monitorRepository');
 const jobRunsRepository = require('../repositories/jobRunsRepository');
 const { getPollingStatus } = require('./botHealth');
@@ -47,7 +48,7 @@ function checkDisk() {
 
 // آخرین بک‌آپ غیر pre-migration/pre-restore در BACKUP_DIR (pre-restore = اسنپ‌شات دیتابیسِ قبل از restore، S2-2a). فایل‌های .db و .db.gz (فشرده) و .zip حساب می‌شوند (.suspect نه).
 function latestBackup() {
-  const dir = config.monitor.backupDir;
+  const dir = backupDir();
   let best = null;
   let entries = [];
   try {
@@ -65,7 +66,7 @@ function latestBackup() {
 
 // فایل‌های .suspect (بک‌آپی که integrity_check رد کرده؛ S2-1c). جدیدترین را برمی‌گرداند.
 function latestSuspect() {
-  const dir = config.monitor.backupDir;
+  const dir = backupDir();
   let best = null;
   let entries = [];
   try {

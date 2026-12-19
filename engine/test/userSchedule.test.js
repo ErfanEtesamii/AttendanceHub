@@ -170,6 +170,7 @@ describe('برنامه‌ی روزبه‌روز کارمند (B2)', () => {
   test('گزارش ماهانه (دسته‌ای) override را می‌بیند: آف روی روز کاری، کار روی جمعه', () => {
     const { computeMonthlyReport } = require('../src/services/monthlyReportService');
     const u = makeUser({ managerId: mgr.id });
+    db.prepare('UPDATE users SET created_at = ? WHERE id = ?').run('2026-01-01 00:00:00', u.id); // ثابت نگه‌داشتن تاریخ ثبت، مستقل از زمان واقعی اجرای تست
     svc.setDay(admin, u.id, '2026-12-01', { kind: 'off' }); // سه‌شنبه: روز کاریِ سراسری ⇒ آف
     svc.setDay(admin, u.id, '2026-12-04', { kind: 'work', startTime: '09:00', endTime: '12:00' }); // جمعه: آخر هفته ⇒ کار
     const rep = computeMonthlyReport({ users: [usersRepoRow(u)], year: 1405, month: 9, now: '2026-12-31T12:00:00Z', includeDays: true, includeBalances: false });

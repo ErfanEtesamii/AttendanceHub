@@ -58,8 +58,16 @@ class CompanyPlanInput(BaseModel):
     plan: Literal["free", "team", "business"]
 
 
+class CompanyFeaturesInput(BaseModel):
+    features: list[str] = Field(default_factory=list, max_length=20)
+
+
 class PlanRequestInput(BaseModel):
     plan: Literal["team", "business"]
+
+
+class FeatureRequestInput(BaseModel):
+    features: list[str] = Field(default_factory=list, max_length=20)
 
 
 class PlatformSettingsInput(BaseModel):
@@ -147,6 +155,7 @@ class CompanyCreateInput(BaseModel):
     allowed_cidr: str | None = Field(default=None, max_length=64)
     ip_ranges: list[IpRangeInput] | None = Field(default=None, min_length=1, max_length=10)
     geofences: list[GeofenceInput] | None = Field(default=None, min_length=1, max_length=10)
+    requested_features: list[str] | None = Field(default=None, max_length=20)  # add-on ids picked on the landing page (see app/feature_catalog.py)
     confirm_wide_range: bool = False
     latitude: float | None = Field(default=None, ge=-90, le=90)
     longitude: float | None = Field(default=None, ge=-180, le=180)
@@ -187,10 +196,13 @@ class AttendancePolicyTestInput(BaseModel):
 
 
 class AttendancePolicyUpdateInput(BaseModel):
-    mode: str = Field(pattern="^(ip|location)$")
+    # ip_or_location/ip_and_location: هم شبکه و هم موقعیت با هم تنظیم می‌شوند (ترکیب OR/AND هنگام ثبت تردد).
+    # any: بدون محدودیت؛ ریسک واقعی است (docs/LIMITATIONS.md) پس confirm_wide_range همان نقش تأیید را بازی می‌کند.
+    mode: str = Field(pattern="^(ip|location|ip_or_location|ip_and_location|any)$")
     allowed_cidr: str | None = Field(default=None, max_length=64)
     ip_ranges: list[IpRangeInput] | None = Field(default=None, min_length=1, max_length=10)
     geofences: list[GeofenceInput] | None = Field(default=None, min_length=1, max_length=10)
+    requested_features: list[str] | None = Field(default=None, max_length=20)  # add-on ids picked on the landing page (see app/feature_catalog.py)
     confirm_wide_range: bool = False
     latitude: float | None = Field(default=None, ge=-90, le=90)
     longitude: float | None = Field(default=None, ge=-180, le=180)

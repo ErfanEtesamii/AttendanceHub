@@ -7,7 +7,7 @@ This is a monorepo with two parts:
 - `engine/`: the Attendance System (Node.js) plus the multi-company layer: tenancy, bot webhook, internal API and SSO.
 - `hub/`: AttendHub, a Next.js frontend with a FastAPI backend, plus `engine_signing.py` and `engine_http.py` for talking to the engine.
 
-> **Status: work in progress.** Engine-side requests R1, R2, R4 and R7 are done. Open: wiring `HttpEngineClient` into `hub/backend/app/routers/companies.py` (the Hub side of R4) and the shared look and feel (R3). Details and open items: `engine/docs/TENANT_CONFIG.md`. Known limits are listed honestly in `docs/LIMITATIONS.md`.
+> **Status: R1–R7 done**, including the Hub↔engine wiring (R4), the shared look and feel (R3), and the remaining per-company bot/storage polish (R7: bot menu button, display name, outbound Telegram proxy; per-company attachments/backups). Open: exposing the engine's `ai.*` settings in the Hub UI (R8 — the engine side is done). Details: `engine/docs/TENANT_CONFIG.md`. Known limits are listed honestly in `docs/LIMITATIONS.md`.
 
 ## What the Hub does
 

@@ -19,6 +19,7 @@ from app.engine import MockEngineClient
 from app import employee_import
 from app.engine_reconcile import policy_payload, reconcile_company
 from app.plans import PLANS, company_limits, policy_within_limits, remaining_member_slots
+from app.feature_catalog import FEATURE_CATALOG, catalog_for_landing, enable as enable_features, validate_requested
 from app.engine_factory import call_result, get_engine_client, member_payload, push_member, push_status, try_call
 from app.database import get_session
 from app.attendance import haversine_meters, ip_matches_cidr, location_is_allowed
@@ -31,7 +32,7 @@ from app.rate_limit import allow_request
 from app.mail import get_invitation_sender
 from app import invitations as inv_svc
 from app.invitations import member_slots, open_invites
-from app.schemas import PlanRequestInput, EmployeeImportInput, AttendancePolicyTestInput, AttendancePolicyUpdateInput, BotConfigurationInput, BotRotateInput, CompanyCreateInput, CompanyDangerInput, CompanyUpdateInput, DraftCompanyInput, GeofenceInput, HolidayInput, InvitationAcceptInput, InvitationAcceptNewInput, InvitationBulkInput, InvitationCreateInput, IpRangeInput, MembershipManagerInput, MembershipRoleUpdateInput, MembershipStatusInput, TransferOwnershipInput, WorkCalendarInput
+from app.schemas import PlanRequestInput, FeatureRequestInput, EmployeeImportInput, AttendancePolicyTestInput, AttendancePolicyUpdateInput, BotConfigurationInput, BotRotateInput, CompanyCreateInput, CompanyDangerInput, CompanyUpdateInput, DraftCompanyInput, GeofenceInput, HolidayInput, InvitationAcceptInput, InvitationAcceptNewInput, InvitationBulkInput, InvitationCreateInput, IpRangeInput, MembershipManagerInput, MembershipRoleUpdateInput, MembershipStatusInput, TransferOwnershipInput, WorkCalendarInput
 from app.security import new_refresh_token, token_digest, verify_password
 
 router = APIRouter(prefix="/api/v1/companies", tags=["companies"])
@@ -92,6 +93,12 @@ def slug_available(slug: str, request: Request, session: Session = Depends(get_s
         return {"available": False}
     exists = session.scalar(select(Company.id).where(Company.slug == slug))
     return {"available": exists is None}
+
+
+@router.get("/features-catalog")
+def features_catalog() -> list[dict]:
+    """Public: add-on list + pricing shown on the landing page and the registration feature picker."""
+    return catalog_for_landing()
 
 
 @router.get("/draft")
@@ -159,7 +166,7 @@ def company_plan(slug: str, user: User = Depends(current_user), session: Session
     requested = pending.split(":", 1)[1] if pending else None
     if requested == company.plan or requested not in PLANS or PLANS[requested]["max_members"] <= PLANS[company.plan]["max_members"]:
         requested = None
-    return {"plan": company.plan, "usage": plan_usage(session, company), "plans": PLANS, "requested": requested, "custom_limits": bool(company.limit_overrides)}
+    return {"plan": company.plan, "usage": plan_usage(session, company), "plans": PLANS, "requested": requested, "custom_limits": bool(company.limit_overrides), "feature_catalog": catalog_for_landing(), "requested_features": company.requested_features or [], "features": company.features or []}
 
 
 @router.post("/{slug}/plan-request")
@@ -174,6 +181,17 @@ def request_plan_upgrade(slug: str, payload: PlanRequestInput, user: User = Depe
     session.add(AuditLog(company_id=company.id, actor_id=user.id, action=f"plan.upgrade_requested:{payload.plan}"))
     session.commit()
     return {"requested": payload.plan}
+
+
+@router.post("/{slug}/features-request")
+def request_features(slug: str, payload: FeatureRequestInput, user: User = Depends(current_user), session: Session = Depends(get_session)) -> dict[str, list[str]]:
+    """Owner/admin picks add-ons from the catalog; the platform operator enables them (same no-payment-yet shape as plan-request)."""
+    company = get_company_context(slug, user, session, "company.edit").company
+    ids = validate_requested(payload.features)
+    company.requested_features = ids
+    session.add(AuditLog(company_id=company.id, actor_id=user.id, action=f"features.requested:{','.join(ids)}"))
+    session.commit()
+    return {"requested_features": ids}
 
 
 @router.get("/{slug}/review-status")
@@ -234,6 +252,7 @@ def create_company(payload: CompanyCreateInput, user: User = Depends(current_use
         registration_id=payload.registration_id,
         timezone=payload.timezone,
         status="pending_review" if requires_review else "active",
+        requested_features=validate_requested(payload.requested_features or []),
     )
     try:
         session.add(company)
@@ -290,9 +309,11 @@ def create_company(payload: CompanyCreateInput, user: User = Depends(current_use
     if engine is not None and company.status == "active":
         provisioned, result = call_result(
             engine.provision_company, str(company.id), company.slug, member_payload(user, "owner"),
+            name=company.name,
             settings=policy_payload(session, company).get("settings") or {},
             location_policy=policy_payload(session, company).get("location_policy"),
             plan_limits=company_limits(company),
+            features=company.features or [],
             bot={"mode": "dedicated", "token": payload.dedicated_token, "webhook_secret": dedicated_secret} if dedicated_secret else {"mode": "shared"},
         )
         session.add(AuditLog(company_id=company.id, actor_id=user.id, action="engine.provisioned" if provisioned else "engine.provision_failed"))
@@ -314,7 +335,7 @@ def retry_engine_provision(slug: str, user: User = Depends(current_user), sessio
     if engine is None:
         raise HTTPException(status_code=503, detail="Engine not configured")
     policy = session.get(AttendancePolicy, ctx.company.id)
-    ok = try_call(engine.provision_company, str(ctx.company.id), ctx.company.slug, member_payload(user, ctx.membership.role), settings=policy_payload(session, ctx.company).get("settings") or {}, location_policy=policy_payload(session, ctx.company).get("location_policy"), plan_limits=company_limits(ctx.company))
+    ok = try_call(engine.provision_company, str(ctx.company.id), ctx.company.slug, member_payload(user, ctx.membership.role), name=ctx.company.name, settings=policy_payload(session, ctx.company).get("settings") or {}, location_policy=policy_payload(session, ctx.company).get("location_policy"), plan_limits=company_limits(ctx.company), features=ctx.company.features or [])
     session.add(AuditLog(company_id=ctx.company.id, actor_id=user.id, action="engine.provisioned" if ok else "engine.provision_failed"))
     session.commit()
     if not ok:
@@ -363,8 +384,9 @@ def get_company(slug: str, user: User = Depends(current_user), session: Session 
 
 
 @router.patch("/{slug}")
-def update_company(slug: str, payload: CompanyUpdateInput, user: User = Depends(current_user), session: Session = Depends(get_session)) -> dict[str, str | None]:
+def update_company(slug: str, payload: CompanyUpdateInput, user: User = Depends(current_user), session: Session = Depends(get_session), settings: Settings = Depends(get_settings)) -> dict[str, str | None]:
     company = get_company_context(slug, user, session, "company.edit").company
+    renamed = company.name != payload.name.strip()
     company.name = payload.name.strip()
     company.name_en = payload.name_en
     company.industry = payload.industry
@@ -372,6 +394,11 @@ def update_company(slug: str, payload: CompanyUpdateInput, user: User = Depends(
     company.phone = payload.phone
     session.add(AuditLog(company_id=company.id, actor_id=user.id, action="company.updated"))
     session.commit()
+    engine = get_engine_client(settings)
+    if renamed and engine is not None and company.status == "active":
+        # Best-effort: the engine only uses the name for display (bot picker/join message); Hub stays the source of truth.
+        pushed = bool(try_call(engine.patch_tenant, str(company.id), name=company.name))
+        session.add(AuditLog(company_id=company.id, actor_id=user.id, action="engine.name_synced" if pushed else "engine.name_sync_failed")); session.commit()
     return {"name": company.name, "name_en": company.name_en}
 
 
@@ -505,17 +532,29 @@ def validate_attendance_policy(mode: str, allowed_cidr: str | None, latitude: fl
     return None
 
 
+#  ip | location: فقط همان یک معیار. ip_or_location/ip_and_location: هر دو با هم (OR/AND موقع ثبت تردد در engine).
+# any: بدون محدودیت؛ هیچ رنج/محدوده‌ای نمی‌پذیرد و (مثل رنج IP خیلی باز) به confirm_wide_range نیاز دارد.
 def policy_entries(payload: CompanyCreateInput | AttendancePolicyUpdateInput) -> tuple[list[tuple[str, str | None]], list[GeofenceInput]]:
-    if payload.mode == "ip":
+    needs_ip = payload.mode in ("ip", "ip_or_location", "ip_and_location")
+    needs_location = payload.mode in ("location", "ip_or_location", "ip_and_location")
+    ranges: list[tuple[str, str | None]] = []
+    geofences: list[GeofenceInput] = []
+    if needs_ip:
         source = payload.ip_ranges if payload.ip_ranges is not None else [IpRangeInput(cidr=payload.allowed_cidr or "", label="Primary network")]
-        ranges = [(validate_attendance_policy("ip", item.cidr, None, None, None, payload.confirm_wide_range), item.label) for item in source]
-        if len({cidr for cidr, _ in ranges}) != len(ranges):
+        validated = [(validate_attendance_policy("ip", item.cidr, None, None, None, payload.confirm_wide_range), item.label) for item in source]
+        if len({cidr for cidr, _ in validated}) != len(validated):
             raise HTTPException(status_code=422, detail="Duplicate IP range")
-        return [(cidr, label) for cidr, label in ranges if cidr is not None], []
-    if payload.geofences is not None:
-        return [], payload.geofences
-    validate_attendance_policy("location", None, payload.latitude, payload.longitude, payload.radius_meters)
-    return [], [GeofenceInput(name="Primary location", latitude=float(payload.latitude), longitude=float(payload.longitude), radius_meters=payload.radius_meters)]
+        ranges = [(cidr, label) for cidr, label in validated if cidr is not None]
+    if needs_location:
+        if payload.geofences is not None:
+            geofences = payload.geofences
+        else:
+            latitude, longitude, radius_meters = getattr(payload, "latitude", None), getattr(payload, "longitude", None), getattr(payload, "radius_meters", None)
+            validate_attendance_policy("location", None, latitude, longitude, radius_meters)
+            geofences = [GeofenceInput(name="Primary location", latitude=float(latitude), longitude=float(longitude), radius_meters=radius_meters)]
+    if payload.mode == "any" and not payload.confirm_wide_range:
+        raise HTTPException(status_code=422, detail="Unrestricted mode requires confirmation")
+    return ranges, geofences
 
 
 @router.get("/{slug}/attendance-policy")
@@ -563,24 +602,44 @@ def test_attendance_policy(slug: str, payload: AttendancePolicyTestInput, reques
     company = get_company_context(slug, user, session, "policy.edit").company
     policy = session.get(AttendancePolicy, company.id)
     if policy is None: raise HTTPException(status_code=404, detail="Policy not found")
-    if policy.mode == "ip":
+    session.add(AuditLog(company_id=company.id, actor_id=user.id, action="attendance_policy.tested"))
+    session.commit()
+
+    if policy.mode == "any":
+        return {"mode": policy.mode, "allowed": True, "reason": "unrestricted_mode", "distance_meters": None, "ip_allowed": None, "location_allowed": None}
+
+    needs_ip = policy.mode in ("ip", "ip_or_location", "ip_and_location")
+    needs_location = policy.mode in ("location", "ip_or_location", "ip_and_location")
+
+    ip_allowed: bool | None = None
+    if needs_ip:
         client_ip = resolve_client_ip(request.client.host if request.client else None, request.headers.get("x-forwarded-for"), settings.trusted_proxy_networks)
         ranges = session.scalars(select(PolicyIpRange).where(PolicyIpRange.company_id == company.id)).all()
-        allowed = bool(client_ip and any(ip_matches_cidr(client_ip, item.cidr) for item in ranges))
-        session.add(AuditLog(company_id=company.id, actor_id=user.id, action="attendance_policy.tested"))
-        session.commit()
-        return {"mode": policy.mode, "allowed": allowed, "reason": "within_allowed_network" if allowed else "outside_allowed_network"}
-    else:
-        if payload.latitude is None or payload.longitude is None or payload.accuracy_meters is None or payload.timestamp is None:
-            session.add(AuditLog(company_id=company.id, actor_id=user.id, action="attendance_policy.tested"))
-            session.commit()
-            return {"mode": policy.mode, "allowed": False, "reason": "missing_location_fix", "distance_meters": None}
+        ip_allowed = bool(client_ip and any(ip_matches_cidr(client_ip, item.cidr) for item in ranges))
+
+    location_allowed: bool | None = None
+    distance_meters: float | None = None
+    location_missing = needs_location and (payload.latitude is None or payload.longitude is None or payload.accuracy_meters is None or payload.timestamp is None)
+    if needs_location and not location_missing:
         geofences = session.scalars(select(PolicyGeofence).where(PolicyGeofence.company_id == company.id)).all()
         distances = [haversine_meters(payload.latitude, payload.longitude, fence.latitude, fence.longitude) for fence in geofences]
-        allowed = any(location_is_allowed(payload.latitude, payload.longitude, payload.accuracy_meters, fence.latitude, fence.longitude, fence.radius_meters, policy.max_accuracy_meters, payload.timestamp, policy.max_fix_age_seconds) for fence in geofences)
-        session.add(AuditLog(company_id=company.id, actor_id=user.id, action="attendance_policy.tested"))
-        session.commit()
-        return {"mode": policy.mode, "allowed": allowed, "reason": "within_geofence" if allowed else "location_rejected", "distance_meters": min(distances) if distances else None}
+        location_allowed = any(location_is_allowed(payload.latitude, payload.longitude, payload.accuracy_meters, fence.latitude, fence.longitude, fence.radius_meters, policy.max_accuracy_meters, payload.timestamp, policy.max_fix_age_seconds) for fence in geofences)
+        distance_meters = min(distances) if distances else None
+    # می‌ماند None وقتی موقعیت دریافت نشده: یعنی ارزیابی نشده، نه این‌که رد شده (برای حالت OR با IP موفق، گزارش نباید بگوید موقعیت رد شد).
+
+    if policy.mode == "ip":
+        allowed, reason = ip_allowed, ("within_allowed_network" if ip_allowed else "outside_allowed_network")
+    elif policy.mode == "location":
+        allowed = bool(location_allowed)
+        reason = "missing_location_fix" if location_missing else ("within_geofence" if location_allowed else "location_rejected")
+    elif policy.mode == "ip_or_location":
+        allowed = bool(ip_allowed or location_allowed)
+        reason = "within_allowed_network" if ip_allowed else ("within_geofence" if location_allowed else "or_mode_failed")
+    else:  # ip_and_location
+        allowed = bool(ip_allowed and location_allowed)
+        reason = "within_allowed_network" if allowed else ("outside_allowed_network" if not ip_allowed else ("missing_location_fix" if location_missing else "location_rejected"))
+
+    return {"mode": policy.mode, "allowed": allowed, "reason": reason, "distance_meters": distance_meters, "ip_allowed": ip_allowed, "location_allowed": location_allowed}
 
 
 @router.get("/{slug}/audit")

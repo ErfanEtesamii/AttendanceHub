@@ -88,7 +88,7 @@ function createBotHub({ registry, index, bindings, createBot, sharedToken, share
       return true;
     });
     if (!bound) { await reply(bot, chatId, JOIN_MSG.not_synced); return { status: 'join_not_synced' }; }
-    await reply(bot, chatId, `✅ حساب تلگرام شما به شرکت «${tenant.slug}» وصل شد. برای شروع /start را بزنید.`);
+    await reply(bot, chatId, `✅ حساب تلگرام شما به شرکت «${tenant.name || tenant.slug}» وصل شد. برای شروع /start را بزنید.`);
     return { status: 'joined', tenant: tenant.id };
   }
   const tenancy = () => require('./index');
@@ -119,7 +119,7 @@ function createBotHub({ registry, index, bindings, createBot, sharedToken, share
         const chosen = active.find((t) => t.id === cb.slice(SELECT_PREFIX.length));
         if (!chosen) return { status: 'ignored' }; // انتخاب شرکتی که کاربر عضو آن نیست
         index.select(from.id, chosen.id);
-        await reply(bot, chatId, `شرکت فعال: ${chosen.slug}\nبرای ادامه /start را بزنید.`);
+        await reply(bot, chatId, `شرکت فعال: ${chosen.name || chosen.slug}\nبرای ادامه /start را بزنید.`);
         return { status: 'selected', tenant: chosen.id };
       }
       if (active.length === 0) {
@@ -131,7 +131,7 @@ function createBotHub({ registry, index, bindings, createBot, sharedToken, share
         const picked = index.selected(from.id);
         tenant = active.find((t) => t.id === picked);
         if (!tenant) {
-          await reply(bot, chatId, 'شرکت خود را انتخاب کنید:', { reply_markup: { inline_keyboard: active.map((t) => [{ text: t.slug, callback_data: SELECT_PREFIX + t.id }]) } });
+          await reply(bot, chatId, 'شرکت خود را انتخاب کنید:', { reply_markup: { inline_keyboard: active.map((t) => [{ text: t.name || t.slug, callback_data: SELECT_PREFIX + t.id }]) } });
           return { status: 'choose' };
         }
       }

@@ -19,8 +19,8 @@ function main() {
     // ثبت خودکار webhook بات مشترک (غیرمسدودکننده؛ شکست فقط لاگ می‌شود و سرور بالا می‌آید)
     if (config.telegramBotToken && config.sharedWebhookSecret && config.publicBaseUrl) {
       const { createBotRegistrar } = require('./tenancy/botRegistrar');
-      createBotRegistrar({ api: require('./tenancy/telegramApi').createTelegramApi(), bindings: tenancy.getBindings(), publicBaseUrl: config.publicBaseUrl })
-        .registerShared({ token: config.telegramBotToken, secret: config.sharedWebhookSecret })
+      createBotRegistrar({ api: require('./tenancy/telegramApi').createTelegramApi({ proxyUrl: config.telegramProxyUrl }), bindings: tenancy.getBindings(), publicBaseUrl: config.publicBaseUrl })
+        .registerShared({ token: config.telegramBotToken, secret: config.sharedWebhookSecret, menuButtonUrl: config.miniAppUrl })
         .then((r) => (r.ok ? logger.info(`[main] webhook بات مشترک ثبت شد (@${r.username})`) : logger.warn(`[main] ثبت webhook بات مشترک ناموفق: ${r.error}`)));
     } else {
       logger.warn('[main] webhook بات مشترک ثبت نشد: TELEGRAM_BOT_TOKEN / SHARED_WEBHOOK_SECRET / PUBLIC_BASE_URL کامل نیست.');

@@ -18,6 +18,7 @@ const { integrityCheckFile } = require('../../repositories/monitorRepository');
 const settingsRepository = require('../../repositories/settingsRepository');
 const { mirrorAttachments } = require('../../utils/attachmentsBackup');
 const logger = require('../../utils/logger');
+const tenantConfig = require('../../tenancy/tenantConfig');
 
 const pad = (n) => String(n).padStart(2, '0');
 
@@ -41,12 +42,12 @@ function backupStamp(d) {
  */
 async function runDailyBackup({
   db = getDb(),
-  dir = config.monitor.backupDir,
+  dir = tenantConfig.backupDir(),
   now = new Date(),
   keepDaily = config.backup.keepDaily,
   keepMonthly = config.backup.keepMonthly,
-  attachmentsDir = config.attachmentsDir,
-  copyDir = config.backup.copyDir,
+  attachmentsDir = tenantConfig.attachmentsDir(),
+  copyDir = tenantConfig.tenantPath(config.backup.copyDir),
 } = {}) {
   fs.mkdirSync(dir, { recursive: true });
   const file = `daily-${backupStamp(now)}.db`;
@@ -114,7 +115,7 @@ async function runDailyBackup({
  * با سیاست نگهداری روزانه/ماهانه دست‌کاری نمی‌شود (الگوی نامش با DAILY_RE/MONTHLY_RE نمی‌خواند).
  * شکست در ساخت یا integrity_check ⇒ خطا (فراخواننده نباید ریست کند).
  */
-async function runPreResetBackup({ db = getDb(), dir = config.monitor.backupDir, now = new Date() } = {}) {
+async function runPreResetBackup({ db = getDb(), dir = tenantConfig.backupDir(), now = new Date() } = {}) {
   fs.mkdirSync(dir, { recursive: true });
   const file = `pre-reset-${backupStamp(now)}.db`;
   const dest = path.join(dir, file);

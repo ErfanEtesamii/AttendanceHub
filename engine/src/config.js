@@ -114,6 +114,10 @@ const config = {
   // اگر خالی باشد، دکمه Menu تنظیم نمی‌شود.
   miniAppUrl: process.env.MINI_APP_URL || '',
 
+  // پروکسی HTTP(S) خروجی برای تماس با api.telegram.org (مثلاً در استقراری که دسترسی مستقیم به تلگرام محدود/فیلتر است).
+  // خالی = بدون پروکسی (پیش‌فرض). فقط http(s)://[user:pass@]host:port (undici ProxyAgent؛ SOCKS پشتیبانی نمی‌شود).
+  telegramProxyUrl: (process.env.TELEGRAM_PROXY_URL || '').trim(),
+
   // ===== فاز ۸: پنل مدیریتی وب (ورود با Telegram Login Widget) =====
 
   // یوزرنیم بات (بدون @)، لازم برای ویجت «ورود با تلگرام» در صفحه لاگین پنل ادمین.

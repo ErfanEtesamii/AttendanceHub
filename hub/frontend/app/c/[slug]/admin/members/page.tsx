@@ -50,17 +50,17 @@ export default function MembersPage({ params }: { params: Promise<{ slug: string
       {count("نقش", setRole, role, [["", "همه نقش‌ها"], ["owner", "مالک"], ...ROLES])}
       {count("وضعیت", setStatus, status, [["", "همه وضعیت‌ها"], ["active", "فعال"], ["suspended", "تعلیق‌شده"]])}
       {failed ? <ErrorState message="دریافت اعضا ناموفق بود." onRetry={load} /> : !members ? <Skeleton kind="table" /> : members.length === 0 ? <EmptyState icon="employees" message="عضوی پیدا نشد" hint="فیلترها را تغییر دهید یا عضو جدید دعوت کنید." /> : (
-        <div className="card flush"><div className="table-wrap"><table>
+        <div className="card flush"><div className="table-wrap"><table data-stack>
           <thead><tr><th>نام</th><th>ایمیل</th><th>نقش</th><th>وضعیت</th><th>تلگرام</th><th>مدیر مستقیم</th><th /></tr></thead>
           <tbody>{members.map((m) => (
             <tr key={m.id}>
-              <td><strong>{m.name}</strong></td><td dir="ltr">{m.email ?? "—"}</td>
-              <td>{m.role === "owner" ? <Badge tone="purple">مالک</Badge> : <select aria-label={`نقش ${m.name}`} value={m.role} onChange={(e) => act(api(`${base}/members/id/${m.id}/role`, { method: "PATCH", json: { role: e.target.value } }))}>{ROLES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>}</td>
-              <td>{m.status === "active" ? <Badge tone="green" dot>فعال</Badge> : <Badge tone="red" dot>تعلیق‌شده</Badge>}</td>
-              <td>{m.telegram_connected ? <Badge tone="blue" dot>متصل</Badge> : <span className="muted">متصل نیست</span>}</td>
-              <td><select aria-label={`مدیر ${m.name}`} value={m.manager_id ?? ""} onChange={(e) => act(api(`${base}/members/id/${m.id}/manager`, { method: "PATCH", json: { manager_id: e.target.value || null } }))}>
+              <td data-label="نام"><strong>{m.name}</strong></td><td data-label="ایمیل" dir="ltr">{m.email ?? "—"}</td>
+              <td data-label="نقش">{m.role === "owner" ? <Badge tone="purple">مالک</Badge> : <select aria-label={`نقش ${m.name}`} value={m.role} onChange={(e) => act(api(`${base}/members/id/${m.id}/role`, { method: "PATCH", json: { role: e.target.value } }))}>{ROLES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>}</td>
+              <td data-label="وضعیت">{m.status === "active" ? <Badge tone="green" dot>فعال</Badge> : <Badge tone="red" dot>تعلیق‌شده</Badge>}</td>
+              <td data-label="تلگرام">{m.telegram_connected ? <Badge tone="blue" dot>متصل</Badge> : <span className="muted">متصل نیست</span>}</td>
+              <td data-label="مدیر مستقیم"><select aria-label={`مدیر ${m.name}`} value={m.manager_id ?? ""} onChange={(e) => act(api(`${base}/members/id/${m.id}/manager`, { method: "PATCH", json: { manager_id: e.target.value || null } }))}>
                 <option value="">بدون مدیر</option>{members.filter((c) => c.id !== m.id && c.status === "active" && ["owner", "admin", "manager"].includes(c.role)).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></td>
-              <td><div className="row-actions">{m.role !== "owner" && <>
+              <td data-label="عملیات"><div className="row-actions">{m.role !== "owner" && <>
                 <button type="button" className="btn ghost small" onClick={() => act(api(`${base}/members/${m.id}/status`, { method: "PATCH", json: { status: m.status === "active" ? "suspended" : "active" } }), m.status === "active" ? "عضو تعلیق شد." : "عضو فعال شد.")}>{m.status === "active" ? "تعلیق" : "فعال‌سازی"}</button>
                 <button type="button" className="btn danger small" onClick={() => setRemoving(m)}>حذف</button></>}</div></td>
             </tr>))}</tbody>

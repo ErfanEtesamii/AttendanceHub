@@ -91,6 +91,8 @@ class Company(Base):
     is_system_seeded: Mapped[bool] = mapped_column(default=False)
     plan: Mapped[str] = mapped_column(String(16), default="free", server_default="free")
     limit_overrides: Mapped[dict | None] = mapped_column(JSON, nullable=True)  # set only by the platform owner: {max_members, max_ip_ranges, max_geofences}
+    requested_features: Mapped[list | None] = mapped_column(JSON, nullable=True)  # add-on ids the company asked for at registration/upgrade (see app/feature_catalog.py)
+    features: Mapped[list | None] = mapped_column(JSON, nullable=True)  # add-on ids the platform owner actually enabled
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 

@@ -94,8 +94,20 @@ test('provision: ساخت شرکت + owner + تنظیمات؛ idempotent؛ ور�
   });
   for (const bad of [{ ...body, id: '../x' }, { ...body, id: 'okid', slug: 'Bad_Slug' }, { ...body, id: 'okid2', slug: 'okid2', owner: null },
     { ...body, id: 'okid3', slug: 'okid3', settings: { allowed_network_cidr: 'garbage' } }, { ...body, id: 'okid4', slug: 'okid4', settings: { evil: 1 } },
-    { ...body, id: 'okid5', slug: 'okid5', bot: { mode: 'dedicated' } }]) assert.equal(api.provision(bad).status, 400, JSON.stringify(bad).slice(0, 60));
-  for (const id of ['okid', 'okid2', 'okid3', 'okid4', 'okid5']) assert.equal(registry.getById(id), null, `${id}: ورودی بد = هیچ شرکتی ساخته نمی‌شود`);
+    { ...body, id: 'okid5', slug: 'okid5', bot: { mode: 'dedicated' } }, { ...body, id: 'okid6', slug: 'okid6', name: '  ' }, { ...body, id: 'okid7', slug: 'okid7', name: 'x'.repeat(161) }]) assert.equal(api.provision(bad).status, 400, JSON.stringify(bad).slice(0, 60));
+  for (const id of ['okid', 'okid2', 'okid3', 'okid4', 'okid5', 'okid6', 'okid7']) assert.equal(registry.getById(id), null, `${id}: ورودی بد = هیچ شرکتی ساخته نمی‌شود`);
+});
+
+test('provision: name نمایشی ذخیره می‌شود؛ patch می‌تواند آن را تغییر دهد', () => {
+  const { api, registry } = makeApi();
+  assert.equal(api.provision({ id: 'withname', slug: 'withname', owner: OWNER, name: 'شرکت الف' }).status, 201);
+  assert.equal(registry.getById('withname').name, 'شرکت الف');
+  assert.equal(api.patch('withname', { name: 'شرکت ب' }).status, 200);
+  assert.equal(registry.getById('withname').name, 'شرکت ب');
+  assert.equal(api.patch('withname', { name: null }).status, 200, 'پاک‌کردن نام با null مجاز است');
+  assert.equal(registry.getById('withname').name, null);
+  assert.equal(api.patch('withname', { name: '  ' }).status, 400, 'فقط فاصله رد می‌شود (برای پاک‌کردن name:null بفرستید)');
+  assert.equal(api.patch('withname', { name: 'x'.repeat(161) }).status, 400);
 });
 
 test('ثبت بات اختصاصی: اول تلگرام، بعد binding؛ توکن رمز می‌شود و botToken() همان را برمی‌گرداند', async () => {
@@ -117,6 +129,47 @@ test('ثبت بات اختصاصی: اول تلگرام، بعد binding؛ تو�
   assert.ok(!JSON.stringify(bindings.get('dedi')).includes(TOKEN), 'توکن خام ذخیره نمی‌شود');
   assert.equal(tenancy.runWithTenant(registry.getById('dedi'), () => (config.multiTenant = true, tc.botToken())), TOKEN);
   assert.equal(config.multiTenant && tenancy.runWithTenant({ id: 'fh', kind: 'legacy' }, () => tc.botToken()), config.telegramBotToken);
+});
+
+test('telegramApi: proxyUrl تنظیم‌شده ⇒ dispatcher به fetch می‌رسد؛ بدون آن ⇒ نه', async () => {
+  const { createTelegramApi } = require('../../src/tenancy/telegramApi');
+  const TOKEN = '222222222:' + 'E'.repeat(35);
+  const seen = [];
+  const f = async (url, init) => { seen.push(init.dispatcher); return { ok: true, json: async () => ({ ok: true, result: { username: 'x' } }) }; };
+  await createTelegramApi({ fetchImpl: f }).getMe(TOKEN);
+  assert.equal(seen.at(-1), undefined, 'بدون proxyUrl هیچ dispatcher‌ای تزریق نمی‌شود');
+  await createTelegramApi({ fetchImpl: f, proxyUrl: 'http://127.0.0.1:38080' }).getMe(TOKEN);
+  assert.ok(seen.at(-1), 'با proxyUrl، دیسپچر undici تزریق می‌شود');
+  assert.equal(typeof seen.at(-1).dispatch, 'function', 'نمونه‌ی واقعی undici.ProxyAgent');
+});
+
+test('ثبت بات اختصاصی: menuButtonUrl ⇒ دکمه‌ی منو هم تنظیم می‌شود؛ بدون آن یا شکستش ثبت webhook را خراب نمی‌کند', async () => {
+  const { bindings } = makeApi();
+  const { createBotRegistrar } = require('../../src/tenancy/botRegistrar');
+  const { createTelegramApi } = require('../../src/tenancy/telegramApi');
+  const TOKEN = '555555555:' + 'D'.repeat(35), SECRET = 'w'.repeat(24);
+  const calls = [];
+  const fetchOk = async (url, init) => { calls.push({ url, body: JSON.parse(init.body) }); return { ok: true, json: async () => ({ ok: true, result: { username: 'acme_bot' } }) }; };
+  const reg = createBotRegistrar({ api: createTelegramApi({ fetchImpl: fetchOk }), bindings, publicBaseUrl: 'https://tg.example.com' });
+  const r = await reg.registerDedicated('withmenu', { token: TOKEN, secret: SECRET, menuButtonUrl: 'https://tg.example.com/c/withmenu/' });
+  assert.equal(r.ok, true, 'شکست دکمه‌ی منو ثبت webhook را خراب نمی‌کند');
+  assert.match(calls[2].url, /\/setChatMenuButton$/);
+  assert.deepEqual(calls[2].body.menu_button, { type: 'web_app', text: 'حضور و غیاب', web_app: { url: 'https://tg.example.com/c/withmenu/' } });
+
+  const fetchFailMenu = async (url, init) => {
+    const body = JSON.parse(init.body);
+    if (url.endsWith('/setChatMenuButton')) return { ok: false, status: 400, json: async () => ({ ok: false, error_code: 400 }) };
+    return { ok: true, json: async () => ({ ok: true, result: { username: 'acme_bot' } }), body };
+  };
+  const reg2 = createBotRegistrar({ api: createTelegramApi({ fetchImpl: fetchFailMenu }), bindings, publicBaseUrl: 'https://tg.example.com' });
+  const r2 = await reg2.registerDedicated('menufail', { token: TOKEN, secret: SECRET, menuButtonUrl: 'https://tg.example.com/c/menufail/' });
+  assert.equal(r2.ok, true, 'شکست دکمه‌ی منو غیرحیاتی است و ثبت را موفق نشان می‌دهد');
+  assert.equal(bindings.get('menufail').mode, 'dedicated');
+
+  const calls3 = [];
+  const fetchNoMenu = async (url) => { calls3.push(url); return { ok: true, json: async () => ({ ok: true, result: { username: 'acme_bot' } }) }; };
+  await createBotRegistrar({ api: createTelegramApi({ fetchImpl: fetchNoMenu }), bindings, publicBaseUrl: 'https://tg.example.com' }).registerDedicated('nomenu', { token: TOKEN, secret: SECRET });
+  assert.equal(calls3.length, 2, 'بدون menuButtonUrl فقط getMe/setWebhook صدا زده می‌شود');
 });
 
 test('ثبت بات اختصاصی: شکست تلگرام ⇒ binding قبلی دست‌نخورده و توکن در خطا نیست', async () => {

@@ -136,6 +136,17 @@ test('Registry: اعتبارسنجی، یکتایی، وضعیت', () => {
   assert.throws(() => reg.setStatus('acme', 'weird'));
 });
 
+test('Registry: نام نمایشی شرکت — ساخت، تغییر، خالی/فقط-فاصله ⇒ null (برگشت به slug)', () => {
+  const reg = createRegistry(openDatabase(path.join(tmp, 'reg-name.db')));
+  assert.equal(reg.create({ id: 'named', slug: 'named', name: 'شرکت نمونه' }).name, 'شرکت نمونه');
+  assert.equal(reg.create({ id: 'unnamed', slug: 'unnamed' }).name, null, 'بدون name ⇒ null، نه رشته‌ی خالی');
+  assert.equal(reg.create({ id: 'blank', slug: 'blank', name: '   ' }).name, null, 'فقط فاصله ⇒ null');
+  reg.setName('unnamed', 'نام تازه');
+  assert.equal(reg.getById('unnamed').name, 'نام تازه');
+  reg.setName('unnamed', '  ');
+  assert.equal(reg.getById('unnamed').name, null, 'پاک‌کردن نام با فاصله‌ی خالی');
+});
+
 test('tenantResolver: ۴۰۴ یکسان، ۴۰۳ تعلیق، بازنویسی URL و تزریق زمینه', () => {
   const reg = createRegistry(openDatabase(path.join(tmp, 'reg-mw.db')));
   reg.create({ id: 'acme', slug: 'acme' });
