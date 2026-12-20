@@ -29,6 +29,7 @@ const GROUP_LABELS = {
   planning: 'برنامه و گزارش روزانه',
   performance: 'امتیاز عملکرد',
   disputes: 'اعتراض‌ها',
+  supervisors: 'سرپرست‌ها',
 };
 
 // ---------- اعتبارسنجی بر اساس نوع ----------
@@ -239,6 +240,19 @@ def('patternBaselineMinMonths', 'pattern_baseline_min_months', 'number', { group
 def('patternMinPresentDays', 'pattern_min_present_days', 'number', { group: 'patterns', min: 1, max: 31, default: 5, label: 'حداقل روز حضور برای ماه معتبر', description: 'ماهی که حداقل این‌قدر روز حضور داشته باشد، معتبر شمرده می‌شود.', hint: 'برای ماه جاری و ماه‌های مبنا اعمال می‌شود.' });
 def('patternIdenticalTimeMinDays', 'pattern_identical_time_min_days', 'number', { group: 'patterns', min: 0, max: 31, default: 5, label: 'ساعت‌های دقیقاً یکسان', description: 'حداقل چند روز ورود (یا خروج) دقیقاً در یک دقیقه تکرار شود. (۰ = خاموش)', hint: 'ورودی دستی هم می‌تواند چنین الگویی بسازد.' });
 def('patternIdenticalTimeMinSharePercent', 'pattern_identical_time_min_share_percent', 'number', { group: 'patterns', min: 1, max: 100, default: 80, label: 'حداقل سهم ساعت‌های یکسان', description: 'حداقل چند درصدِ ورودها (یا خروج‌های) ماه هم‌ساعت باشند.' });
+
+// --- تنظیمات سرپرست‌ها (خوشه‌ی ۱ مرج از Attendance System) ---
+def('teamReviewTaskEnabled', 'team_review_task_enabled', 'boolean', { group: 'supervisors', default: true, label: 'تسک واجب بررسی گزارش تیم', description: 'برای سرپرست‌ها هر روز تسک واجب «بررسی گزارش روز قبل تیم» ساخته شود.', hint: 'اگر خاموش باشد، تسک جدید ساخته نمی‌شود؛ تسک‌های موجود همچنان بسته می‌شوند و مرور گزارش تیم در دسترس می‌ماند.' });
+def('teamReviewLookbackDays', 'team_review_lookback_days', 'number', { group: 'supervisors', min: 7, max: 365, default: 60, label: 'بازه‌ی مشاهده‌ی گزارش تیم', description: 'سرپرست گزارش‌های حداکثر چند روز اخیر را ببیند.' });
+def('teamReviewCommentMax', 'team_review_comment_max', 'number', { group: 'supervisors', min: 50, max: 1000, default: 300, label: 'سقف نویسه‌ی کامنت مرور گزارش', description: 'حداکثر طول کامنت سرپرست روی گزارش روزانه‌ی عضو تیم.' });
+def('supervisorPlanCommentMax', 'supervisor_plan_comment_max', 'number', { group: 'supervisors', min: 100, max: 2000, default: 500, label: 'سقف نویسه‌ی یادداشت برنامه', description: 'حداکثر طول یادداشت سرپرست روی برنامه‌ی هفتگی.' });
+def('urgentTaskMaxAheadDays', 'urgent_task_max_ahead_days', 'number', { group: 'supervisors', min: 1, max: 365, default: 60, label: 'سقف فاصله‌ی تسک فوری', description: 'تاریخ تسک فوری حداکثر چند روز جلوتر از امروز باشد.' });
+def('missionRejectReasonMin', 'mission_reject_reason_min', 'number', { group: 'supervisors', min: 0, max: 50, default: 3, label: 'حداقل نویسه‌ی علت رد ماموریت', description: 'علت رد ماموریت حداقل چند نویسه باشد. (۰ = اختیاری)' });
+def('nightlyReviewMaxParts', 'nightly_review_max_parts', 'number', { group: 'supervisors', min: 1, max: 10, default: 3, label: 'سقف پیام گزارش تسک سرپرست', description: 'گزارش تسک‌های تیم برای هر سرپرست حداکثر در چند پیام برود.', hint: 'مازاد، خلاصه می‌شود و دکمه‌ی پنل نشان داده می‌شود. سقف ادمین‌ها جداست.' });
+def('nightlyReviewMaxItemsPerMember', 'nightly_review_max_items_per_member', 'number', { group: 'supervisors', min: 1, max: 20, default: 5, label: 'سقف تسک هر عضو در گزارش', description: 'برای هر عضو تیم حداکثر چند تسک در گزارش بیاید.' });
+def('reportSoftWindowHours', 'report_soft_window_hours', 'number', { group: 'planning', min: 1, max: 168, default: 24, label: 'مهلت تکمیل گزارش در حالت نرم', description: 'در حالت «نرم»، گزارش روزانه تا چند ساعت بعد از خروج هنوز قابل تکمیل است.', hint: 'فقط وقتی «حالت گزارش روزانه» روی نرم است اثر دارد.' });
+def('reportMaxExtraTasks', 'report_max_extra_tasks', 'number', { group: 'planning', min: 1, max: 50, default: 10, label: 'سقف کارهای خارج از برنامه', description: 'در هر بار ثبت گزارش روزانه حداکثر چند «کار خارج از برنامه» می‌شود اضافه کرد.' });
+
 // S3-8c: زمان‌بندی Jobها (عبارت cron با فرمت node-cron). default از config (.env یا پیش‌فرض کد)؛ مقدار ذخیره‌شده‌ی پنل غالب است و reset دوباره به .env برمی‌گردد.
 // job = نام Job (کلید config.cron و نام اجرای ثبت‌شده در job_runs). تغییر این کلیدها از مسیرهای settings بلافاصله با scheduler.reload() اعمال می‌شود (بدون ری‌استارت).
 // fallback = پیش‌فرض ثابت امنِ کد برای وقتی که مقدار .env نامعتبر باشد (غلط تایپی cron دیگر سرور را بالا نمی‌آورد/نمی‌شکند).
