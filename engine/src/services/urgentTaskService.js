@@ -26,6 +26,7 @@ const { addDays, dayNumber } = require('../utils/shiftDay');
 const { getDb } = require('../db/connection');
 
 const { isAdmin } = require('../utils/roles');
+const { hasPermission } = require('../middleware/permissions');
 const TITLE_MAX = 120;
 const DESC_MAX = 500;
 const NOTE_MAX = 500;
@@ -39,14 +40,14 @@ const statusOf = (code) => ERROR_STATUS[code] || 400;
 const fail = (code, error, extra = {}) => ({ ok: false, code, error, status: statusOf(code), ...extra });
 const clean = (v, max) => sanitizeText(v == null ? '' : String(v), max + 1).replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim();
 
-const isAssigner = (actor) => !!actor && (isAdmin(actor) || actor.role === 'manager');
+const isAssigner = (actor) => !!actor && (isAdmin(actor) || hasPermission(actor.role, 'tasks.assign_urgent'));
 
 /** آیا actor مجاز است برای target تسک فوری بگذارد/حذف کند؟ → null (مجاز) یا fail(...) */
 function scopeFailure(actor, target) {
   if (!isAssigner(actor)) return fail('FORBIDDEN', 'برای تعیین تسک فوری مجوز لازم را ندارید.');
   if (!target) return fail('USER_NOT_FOUND', 'کارمند یافت نشد.');
   if (target.id === actor.id) return fail('SELF_NOT_ALLOWED', 'برای خودتان نمی‌توانید تسک فوری تعیین کنید.');
-  if (actor.role === 'manager' && target.manager_id !== actor.id) return fail('NOT_IN_SCOPE', 'این کارمند در تیم شما نیست.');
+  if (actor.role === 'manager' && target.manager_id !== actor.id && !require('./supervisorDeputyService').actsFor(actor, target.manager_id)) return fail('NOT_IN_SCOPE', 'این کارمند در تیم شما نیست.');
   return null;
 }
 

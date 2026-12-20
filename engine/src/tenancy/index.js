@@ -109,4 +109,11 @@ function reset() {
   hub = null;
 }
 
-module.exports = { runWithTenant, currentTenant, TenantContextError, getManager, getRegistry, getTelegramIndex, getBindings, getSsoStore, getBotHub, forEachTenant, reset };
+// اتصال فعلیِ شرکتِ زمینه، فقط اگر از قبل باز باشد (بدون باز کردن/ساختن دیتابیس)؛ برای خواندن‌های اختیاری مثل مجوزهای پویا
+function peekCurrentDb() {
+  const tenant = currentTenant();
+  if (!tenant || !manager) return null;
+  return manager.peek(tenant);
+}
+
+module.exports = { runWithTenant, currentTenant, TenantContextError, getManager, getRegistry, getTelegramIndex, getBindings, getSsoStore, getBotHub, forEachTenant, reset, peekCurrentDb };

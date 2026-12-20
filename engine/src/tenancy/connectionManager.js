@@ -48,6 +48,12 @@ function createConnectionManager({ openDatabase, migrate, tenantsDir, legacyDbPa
     return db;
   }
 
+  // نسخه‌ی غیرِ بازکننده‌ی get: اگر اتصال شرکت از قبل باز است برمی‌گرداند، وگرنه null (هرگز دیتابیس باز/ساخته نمی‌شود)
+  function peek(tenant) {
+    const hit = open.get(tenant.id);
+    return hit ? hit.db : null;
+  }
+
   function closeAll() {
     for (const [id, v] of open) {
       try { v.db.close(); } catch (err) { log('close_failed', { tenant: id, error: err.message }); }
@@ -55,7 +61,7 @@ function createConnectionManager({ openDatabase, migrate, tenantsDir, legacyDbPa
     open.clear();
   }
 
-  return { get, closeAll, openCount: () => open.size, fileFor };
+  return { get, peek, closeAll, openCount: () => open.size, fileFor };
 }
 
 module.exports = { createConnectionManager };

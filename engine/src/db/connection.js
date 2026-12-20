@@ -58,6 +58,14 @@ function getDb() {
   return dbInstance;
 }
 
+// اتصال فعلی بدون باز کردن/ساختن دیتابیس (null اگر هنوز باز نشده)؛ برای خواندن‌های اختیاری مثل مجوزهای پویا
+// R2: در زمینهٔ شرکت، اتصالِ همان شرکت را (اگر از قبل باز باشد) برمی‌گرداند؛ در غیر این صورت اتصال تک‌شرکتیِ قدیمی را.
+function peekDb() {
+  const tenancy = require('../tenancy');
+  if (tenancy.currentTenant()) return tenancy.peekCurrentDb();
+  return dbInstance;
+}
+
 // بستن اتصال singleton (خاموشی مرتب و ایزوله‌سازی تست‌ها)
 function closeDb() {
   require('../tenancy').reset();
@@ -67,4 +75,4 @@ function closeDb() {
   }
 }
 
-module.exports = { getDb, openDatabase, closeDb };
+module.exports = { getDb, openDatabase, closeDb, peekDb };
