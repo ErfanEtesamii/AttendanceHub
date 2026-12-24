@@ -106,7 +106,7 @@ def promote_platform_owner(user: User, settings: Settings) -> bool:
 
 
 @router.post("/login")
-def login(payload: LoginInput, response: Response, request: Request, session: Session = Depends(get_session), settings: Settings = Depends(get_settings)) -> dict[str, str]:
+def login(payload: LoginInput, response: Response, request: Request, session: Session = Depends(get_session), settings: Settings = Depends(get_settings)) -> dict[str, str | bool]:
     check_auth_rate_limit(request, session, payload.identifier)
     user = session.scalar(select(User).where(or_(User.email == payload.identifier.lower(), User.username == payload.identifier.lower())))
     password_matches = verify_password(payload.password, user.password_hash if user else _dummy_password_hash)
